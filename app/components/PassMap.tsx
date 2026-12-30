@@ -86,9 +86,10 @@ export function PassMap({ satellites }: { satellites: TleSatellite[] }) {
     return () => clearTimeout(timer);
   }, [selected, satellites]);
 
-  // Highlight the first upcoming pass by default; clicking a row re-highlights.
+  // Highlight the first upcoming pass by default (falling back to the last
+  // pass when there is no upcoming one); clicking a row re-highlights.
   useEffect(() => {
-    setHighlightedPass(result?.nextPasses[0] ?? null);
+    setHighlightedPass(result?.nextPasses[0] ?? result?.lastPass ?? null);
   }, [result]);
 
   // Open the popup as soon as the marker for the new click mounts.
@@ -159,13 +160,21 @@ export function PassMap({ satellites }: { satellites: TleSatellite[] }) {
               <p className="mb-2 text-xs text-gray-500">
                 {selected.lat.toFixed(4)}°, {selected.lng.toFixed(4)}°
               </p>
-              {computing || !result ? (
+              {satellites.length === 0 ? (
+                <p className="py-2 text-sm text-gray-500">
+                  No birds selected — select at least one bird in the navbar.
+                </p>
+              ) : computing || !result ? (
                 <p className="py-2">Calculating passes…</p>
               ) : (
                 <>
                   <h3 className="mb-1 font-semibold">Last pass</h3>
                   {result.lastPass ? (
-                    <PassRow pass={result.lastPass} />
+                    <PassRow
+                      pass={result.lastPass}
+                      highlighted={highlightedPass?.satnum === result.lastPass.satnum && highlightedPass?.timeMs === result.lastPass.timeMs}
+                      onSelect={setHighlightedPass}
+                    />
                   ) : (
                     <p className="py-1 text-sm text-gray-500">No pass in the previous 24 hours.</p>
                   )}
