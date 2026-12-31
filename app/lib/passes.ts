@@ -249,7 +249,13 @@ export interface ImagingPath {
   /** Nadir ground track while the target is in swath (lng unwrapped for
    *  polyline continuity across the antimeridian). */
   center: Array<{ lat: number; lng: number; timeMs: number }>;
-  /** Swath edges, offset perpendicular to the ground track by the half-width. */
+  /** Ground track extended ~3x along-track beyond `center` (same
+   *  unwrapping), sampled every 2 s. The swath edges below follow
+   *  this extended track, so the footprint extends the same amount
+   *  as the dashed track. */
+  track: Array<{ lat: number; lng: number; timeMs: number }>;
+  /** Swath edges, offset perpendicular to the extended ground track
+   *  by the half-width. */
   left: LatLngTuple[];
   right: LatLngTuple[];
   entryMs: number;
@@ -295,6 +301,21 @@ function bearingRad(lat1: number, lng1: number, lat2: number, lng2: number): num
   );
 }
 
+/** Unwrap lngs sequentially (first point as-is) so a polyline stays
+ *  continuous across the antimeridian. */
+function unwrapTimedPoints(points: Array<{ lat: number; lng: number; timeMs: number }>): Array<{ lat: number; lng: number; timeMs: number }> {
+  const out: Array<{ lat: number; lng: number; timeMs: number }> = [];
+  for (const p of points) {
+    let lng = p.lng;
+    if (out.length > 0) {
+      while (lng - out[out.length - 1].lng > 180) lng -= 360;
+      while (lng - out[out.length - 1].lng < -180) lng += 360;
+    }
+    out.push({ lat: p.lat, lng, timeMs: p.timeMs });
+  }
+  return out;
+}
+
 function unwrapLngs(points: Array<{ lat: number; lng: number; timeMs?: number }>): LatLngTuple[] {
   const out: LatLngTuple[] = [];
   let prev = 0;
@@ -315,7 +336,9 @@ function unwrapLngs(points: Array<{ lat: number; lng: number; timeMs?: number }>
  * within the swath, plus the two swath edges offset perpendicular to it.
  * Samples SGP4 every 2 s around the closest approach (up to +-15 min),
  * keeping the contiguous segment containing the closest approach.
- * ~900 propagations; call only for the highlighted pass. The 2 s step
+ * ~900 propagations for the in-swath segment, plus a second 2 s pass
+ * over the extended track (which also drives the swath edges);
+ * call only for the highlighted pass. The 2 s step
  * matters: a grazing Sentinel-1/2 swath chord can be only a few seconds
  * long, and a 10 s grid would miss it entirely, collapsing the path to
  * a single fallback point (no track or swath drawn).
@@ -349,27 +372,39 @@ export function imagingPathForPass(
     center = [{ timeMs: pass.timeMs, lat: sub.lat, lng: sub.lng, distanceKm: pass.distanceKm }];
   }
 
+  // Extend both the drawn ground track and the swath footprint ~3x
+  // along-track beyond the in-swath segment: 1.5x the swath
+  // half-duration on each side, plus 1.5 swath half-widths of travel
+  // (~7 km/s ground speed) so even a grazing pass gets a usable
+  // footprint. Capped at +-30 min so a Sentinel-3 pass never draws
+  // a near-full orbit. `center`/`entryMs`/`exitMs` still describe
+  // only the target-in-swath segment; only the drawn track and
+  // swath edges are longer.
+  const swathHalfDurationMs = Math.max(
+    pass.timeMs - center[0].timeMs,
+    center[center.length - 1].timeMs - pass.timeMs,
+  );
+  const trackHalfWindowMs = Math.min(
+    30 * 60_000,
+    1.5 * swathHalfDurationMs + (1.5 * pass.swathHalfWidthKm / 7.0) * 1000,
+  );
+  const trackRaw: Array<{ lat: number; lng: number; timeMs: number }> = [];
+  for (let t = pass.timeMs - trackHalfWindowMs; t <= pass.timeMs + trackHalfWindowMs; t += stepMs) {
+    const sub = sgp4Subpoint(satrec, t);
+    trackRaw.push({ timeMs: t, lat: sub.lat, lng: sub.lng });
+  }
   const left: Array<{ lat: number; lng: number }> = [];
   const right: Array<{ lat: number; lng: number }> = [];
-  center.forEach((p, i) => {
-    const prev = center[Math.max(0, i - 1)];
-    const next = center[Math.min(center.length - 1, i + 1)];
+  trackRaw.forEach((p, i) => {
+    const prev = trackRaw[Math.max(0, i - 1)];
+    const next = trackRaw[Math.min(trackRaw.length - 1, i + 1)];
     const trackBearing = prev === next ? 0 : bearingRad(prev.lat, prev.lng, next.lat, next.lng);
     left.push(destinationPoint(p.lat, p.lng, trackBearing - Math.PI / 2, pass.swathHalfWidthKm));
     right.push(destinationPoint(p.lat, p.lng, trackBearing + Math.PI / 2, pass.swathHalfWidthKm));
   });
-  let prevLng = 0;
-  const centerOut = center.map((p) => {
-    let lng = p.lng;
-    if (prevLng !== 0 || center.indexOf(p) > 0) {
-      while (lng - prevLng > 180) lng -= 360;
-      while (lng - prevLng < -180) lng += 360;
-    }
-    prevLng = lng;
-    return { lat: p.lat, lng, timeMs: p.timeMs };
-  });
   return {
-    center: centerOut,
+    center: unwrapTimedPoints(center),
+    track: unwrapTimedPoints(trackRaw),
     left: unwrapLngs(left),
     right: unwrapLngs(right),
     entryMs: center[0].timeMs,

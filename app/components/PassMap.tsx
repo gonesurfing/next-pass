@@ -135,7 +135,9 @@ export function PassMap({ satellites }: { satellites: TleSatellite[] }) {
   }, [result]);
 
   // Imaging path (ground track + swath footprint) for the highlighted pass
-  // only — ~60 SGP4 propagations, cheap enough to recompute on highlight.
+  // only — ~900 SGP4 propagations for the in-swath segment plus a 2 s
+  // pass over the ~3x-longer extended track/swath, cheap enough to
+  // recompute on highlight.
   const imagingPath = useMemo(() => {
     if (!selected || !highlightedPass) return null;
     const sat = satellites.find((s) => s.satnum === highlightedPass.satnum) ?? satellites.find((s) => s.name === highlightedPass.satelliteName);
@@ -182,8 +184,8 @@ export function PassMap({ satellites }: { satellites: TleSatellite[] }) {
     setSourceData(
       map,
       "track",
-      path && path.center.length >= 2
-        ? lineFC(path.center.map((p) => [p.lng, p.lat] as [number, number]))
+      path && path.track.length >= 2
+        ? lineFC(path.track.map((p) => [p.lng, p.lat] as [number, number]))
         : emptyFC(),
     );
     setSourceData(
@@ -353,7 +355,8 @@ export function PassMap({ satellites }: { satellites: TleSatellite[] }) {
                   <p className="mt-2 text-xs text-gray-600">
                     Highlighted: <strong>{highlightedPass.satelliteName}</strong> — point in swath{" "}
                     {formatUtc(imagingPath.entryMs)} to {formatUtc(imagingPath.exitMs)} UTC
-                    (dashed line = ground track, shaded area = swath footprint).
+                    (dashed line = ground track and shaded area = swath
+                    footprint, both extended ~3x along-track).
                   </p>
                 )}
 
