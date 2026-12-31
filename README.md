@@ -44,25 +44,31 @@ npm run build
 
 ## Deployment
 
-### Docker Deployment
+The app is an SPA (`ssr: false` in `react-router.config.ts`) — all
+TLE/map fetching runs in the browser. The `Dockerfile` builds
+`build/client` and serves it as static files with nginx, so the
+container needs no Node runtime at runtime. It listens on `$PORT`
+(8080 by default), which is what Cloud Run injects.
 
-To build and run using Docker:
+### Google Cloud Run
 
 ```bash
-docker build -t my-app .
+# Build and push the image (Cloud Build uses the Dockerfile)
+gcloud builds submit --tag us-docker.docker.pkg.dev/<PROJECT>/<REPO>/next-pass
 
-# Run the container
-docker run -p 3000:3000 my-app
+# Deploy
+gcloud run deploy next-pass \
+  --image us-docker.docker.pkg.dev/<PROJECT>/<REPO>/next-pass \
+  --region us-central1 \
+  --allow-unauthenticated
 ```
 
-The containerized application can be deployed to any platform that supports Docker, including:
+Locally, for a sanity check:
 
-- AWS ECS
-- Google Cloud Run
-- Azure Container Apps
-- Digital Ocean App Platform
-- Fly.io
-- Railway
+```bash
+docker build -t next-pass .
+docker run -p 8080:8080 next-pass
+```
 
 ### DIY Deployment
 

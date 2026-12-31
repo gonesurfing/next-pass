@@ -115,7 +115,9 @@ async function fetchNdfdCloudCover(lat: number, lng: number, signal: AbortSignal
   if (!pointsRes.ok) throw new Error(`api.weather.gov /points -> HTTP ${pointsRes.status}`);
   const points = await pointsRes.json();
   const gridDataUrl = (points as { properties?: { forecastGridData?: unknown } })?.properties?.forecastGridData;
-  if (typeof gridDataUrl !== "string") return null;
+  // Only follow a grid URL from api.weather.gov itself — never fetch a
+  // server-supplied URL on an arbitrary host/scheme.
+  if (typeof gridDataUrl !== "string" || !gridDataUrl.startsWith("https://api.weather.gov/")) return null;
   const gridRes = await fetchJson(gridDataUrl, signal);
   if (!gridRes.ok) throw new Error(`api.weather.gov gridpoint -> HTTP ${gridRes.status}`);
   const samples = parseNdfdSkyCover(await gridRes.json());
