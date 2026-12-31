@@ -413,7 +413,7 @@ export function PassMap({ satellites }: { satellites: TleSatellite[] }) {
       <div ref={containerRef} className="h-full w-full" />
 
       {!selected && (
-        <div className="panel pointer-events-none absolute bottom-4 left-4 flex items-center gap-2.5 px-4 py-2.5 text-sm text-slate-300">
+        <div className="panel pointer-events-none absolute bottom-4 left-4 flex w-max max-w-[calc(100%-2rem)] items-center gap-2.5 px-4 py-2.5 text-sm text-slate-300 max-sm:bottom-16 max-sm:left-1/2 max-sm:-translate-x-1/2 max-sm:text-center">
           <span className="h-2 w-2 animate-pulse rounded-full bg-sky-400" aria-hidden="true" />
           Click anywhere on the globe to see satellite passes for that point.
         </div>

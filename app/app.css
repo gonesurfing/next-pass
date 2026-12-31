@@ -96,12 +96,43 @@ body {
   background: rgba(255, 255, 255, 0.08);
 }
 
-.maplibregl-ctrl-attrib {
-  @apply rounded-lg border border-slate-700/70 bg-slate-950/60 px-2 py-1 text-[11px] text-slate-400 backdrop-blur-xl;
+/* Opaque light background + black text: light text on the translucent
+   grey/dark wash over the satellite imagery was unreadable, at any size.
+   A solid white bar keeps the attribution legible regardless of what
+   imagery sits behind it. */
+/* Selectors carry .maplibregl-map / .maplibregl-ctrl so they outrank
+   MapLibre's own .maplibregl-ctrl.maplibregl-ctrl-attrib rule
+   (background:#ffffff80) — that translucent grey, not the slate-950
+   wash, is what made the light text unreadable. */
+.maplibregl-map .maplibregl-ctrl.maplibregl-ctrl-attrib {
+  @apply rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-black shadow-sm;
 }
-.maplibregl-ctrl-attrib a {
-  @apply text-slate-300;
+.maplibregl-map .maplibregl-ctrl-attrib a {
+  @apply font-medium text-black hover:underline;
 }
-.maplibregl-ctrl-attrib-button {
-  @apply bg-slate-900/85 text-slate-300 backdrop-blur-xl;
+.maplibregl-map .maplibregl-ctrl-attrib-button {
+  @apply bg-white text-black;
+}
+
+/* Mobile: square, full-width footer instead of a floating pill. The
+   attribution control lives in .maplibregl-ctrl-bottom-right (right:0,
+   float:right); stretch that corner to the full width and drop the
+   child's float/margins/radius so it spans edge to edge. */
+@media (max-width: 639px) {
+  .maplibregl-ctrl-bottom-right {
+    left: 0;
+    right: 0;
+  }
+  .maplibregl-map .maplibregl-ctrl-bottom-right .maplibregl-ctrl.maplibregl-ctrl-attrib {
+    float: none;
+    width: 100%;
+    box-sizing: border-box;
+    margin: 0;
+    border-radius: 0;
+    border-left: none;
+    border-right: none;
+    border-bottom: none;
+    padding: 6px 12px;
+    text-align: center;
+  }
 }
