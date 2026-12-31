@@ -20,7 +20,6 @@ import type { TleSatellite } from "./tle";
  * passes are reported for them; Sentinel-1 SAR passes are reported
  * day and night.
  */
-export const SWATH_HALF_WIDTH_KM = 145;
 export const SWATH_HALF_WIDTHS_KM: Record<string, number> = {
   "Sentinel-1": 125,
   "Sentinel-2": 145,
