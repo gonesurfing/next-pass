@@ -13,7 +13,8 @@ forecast of how cloudy the sky will be at that time.
   previous 24 hours and the next 48 hours: a pass is a closest approach
   of the satellite's ground track within the mission's swath half-width.
   Each result shows the satellite, the time of closest approach (UTC),
-  the swath width, and whether the point was in daylight at that time.
+  the swath width. Night passes are omitted for the optical-only
+  missions (all but Sentinel-1).
 - **Highlighted pass.** The first upcoming pass is highlighted by
   default (or the last pass, if none are upcoming). Clicking any row
   re-highlights it, drawing the nadir ground track (dashed) and the
@@ -49,8 +50,9 @@ client-side.
    over −24 h to +48 h, using SGP4's mean-element rates so it stays
    aligned with SGP4) finds local distance minima; each candidate is
    refined to the closest approach with a golden-section search using
-   full SGP4 propagation. Daylight is computed from a low-precision
-   solar ephemeris.
+   full SGP4 propagation. Daylight (from a low-precision solar
+   ephemeris) gates the optical-only missions — only daylight passes
+   are reported; Sentinel-1 SAR passes are reported day and night.
 2. **Imaging path.** For the highlighted pass only, SGP4 sub-satellite
    points are sampled every 2 s to build the in-swath ground-track
    segment and the two swath edges offset perpendicular to the track.
@@ -82,9 +84,9 @@ directly from the browser. No API keys are required.
   are unknown, so treat Sentinel-1 results as candidate passes, not
   guaranteed acquisitions.
 - **Pass ≠ acquisition.** A pass means the swath contains the point.
-  Actual imaging depends on scheduling, tasking, and (for optical
-  sensors) daylight — Landsat 8/9 are optical only, so they acquire
-  only on daylight passes.
+  Actual imaging depends on scheduling and tasking. All missions
+  except Sentinel-1 are optical, so only daylight passes are shown;
+  Sentinel-1 (SAR) passes are shown day and night.
 - **Sky cover is a forecast**, not an observation, and is snapped to
   the forecast grid / hourly intervals. Passes outside the forecast
   range show no cloud value.

@@ -14,8 +14,11 @@ import type { TleSatellite } from "./tle";
  *   The half-width below (125 km) is only the IW half-width, kept for
  *   display; detection and drawing use the mode bands.
  * - Sentinel-3: 1400 km swath (OLCI / SLSTR single view) -> 700 km.
- * - Landsat 8 / 9: 185 km swath (OLI, nadir-centred) -> 92.5 km. Optical
- *   only, so acquisitions happen on daylight passes.
+ * - Landsat 8 / 9: 185 km swath (OLI, nadir-centred) -> 92.5 km.
+ *
+ * All missions except Sentinel-1 are optical-only, so only daylight
+ * passes are reported for them; Sentinel-1 SAR passes are reported
+ * day and night.
  */
 export const SWATH_HALF_WIDTH_KM = 145;
 export const SWATH_HALF_WIDTHS_KM: Record<string, number> = {
@@ -65,7 +68,6 @@ export interface Pass {
   modes?: string[];
   /** Sentinel-1 only: signed perpendicular offset of the point from the ground track, km (right side +). */
   perpOffsetKm?: number;
-  isDay: boolean;
 }
 
 export interface PassResult {
@@ -267,7 +269,8 @@ function sentinel1ModesAt(
  * Find every swath pass for a point: the most recent pass before `nowMs`
  * and all passes in the next 48 hours. A pass is a closest approach of
  * the ground track within the mission's swath half-width (Sentinel-1:
- * within any of its three offset mode bands).
+ * within any of its three offset mode bands). Optical-only missions
+ * (all but Sentinel-1) only report daylight passes.
  */
 export function findPasses(
   satellites: TleSatellite[],
@@ -310,10 +313,9 @@ export function findPasses(
               swathHalfWidthKm: halfWidth,
               modes,
               perpOffsetKm: perpKm,
-              isDay: isDaylight(lat, lng, refined.timeMs),
             });
           }
-        } else if (refined.distanceKm <= halfWidth) {
+        } else if (refined.distanceKm <= halfWidth && isDaylight(lat, lng, refined.timeMs)) {
           passes.push({
             satelliteName: sat.name,
             satnum: sat.satnum,
@@ -321,7 +323,6 @@ export function findPasses(
             timeMs: refined.timeMs,
             distanceKm: refined.distanceKm,
             swathHalfWidthKm: halfWidth,
-            isDay: isDaylight(lat, lng, refined.timeMs),
           });
         }
       }

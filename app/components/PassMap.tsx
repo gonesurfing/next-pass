@@ -101,15 +101,6 @@ function PassRow({
         )}
       </span>
       <span className="shrink-0 font-mono text-xs text-slate-400">{pass.modes ? pass.modes.join(" / ") : `${pass.swathHalfWidthKm * 2} km`}</span>
-      <span
-        className={`shrink-0 rounded-md px-2 py-0.5 text-xs font-semibold ring-1 ${
-          pass.isDay
-            ? "bg-amber-400/15 text-amber-300 ring-amber-400/30"
-            : "bg-violet-400/15 text-violet-300 ring-violet-400/30"
-        }`}
-      >
-        {pass.isDay ? "Day" : "Night"}
-      </span>
     </>
   );
   if (onSelect) {
@@ -584,8 +575,8 @@ export function PassMap({ satellites }: { satellites: TleSatellite[] }) {
                   Sentinel-1 is modelled as three right-offset SAR bands (IW 250 km,
                   EW 410 km, SM 80 km) calibrated from published acquisition plans;
                   the mode and schedule of any given pass are unknown, so Sentinel-1
-                  passes are candidates, not guaranteed acquisitions. Landsat 8/9 are
-                  optical, so they acquire only on daylight passes.
+                  passes are candidates, not guaranteed acquisitions. All missions
+                  except Sentinel-1 are optical, so only daylight passes are shown.
                 </p>
               </>
             )}
