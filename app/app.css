@@ -3,13 +3,91 @@
 @theme {
   --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif,
     "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
+  --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular",
+    Menlo, Consolas, monospace;
+
+  /* Dark-first palette: near-black base, layered slate surfaces. */
+  --color-base: #05080e;
+  --color-surface: #0b1220;
+  --color-raised: #131d2e;
+  --color-accent: #38bdf8;
 }
 
 html,
 body {
-  @apply bg-white dark:bg-gray-950;
+  @apply bg-base font-sans text-slate-100 antialiased;
+  color-scheme: dark;
+  min-height: 100%;
+}
 
-  @media (prefers-color-scheme: dark) {
-    color-scheme: dark;
+::selection {
+  background: rgba(56, 189, 248, 0.35);
+}
+
+/* Thin, dark scrollbars for panels / dropdowns. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.45) transparent;
+}
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+*::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.45);
+  border-radius: 999px;
+}
+
+@layer components {
+  /* Clean, unified controls: one ghost style, one primary style. */
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg border border-slate-700/80 bg-raised px-3.5 py-2 text-sm font-medium text-slate-100 shadow-sm transition-colors hover:border-slate-600 hover:bg-slate-700/70 disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-sky-400 focus-visible:outline-offset-2;
   }
+  .btn-primary {
+    @apply border-sky-400 bg-sky-500 font-semibold text-slate-950 shadow-sky-500/20 hover:bg-sky-400 hover:border-sky-300;
+  }
+  .btn-sm {
+    @apply rounded-md border border-slate-700/80 bg-raised px-2.5 py-1 text-xs font-medium text-slate-200 transition-colors hover:border-slate-600 hover:bg-slate-700/70 focus-visible:outline-2 focus-visible:outline-sky-400 focus-visible:outline-offset-2;
+  }
+  .icon-btn {
+    @apply inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-700/80 bg-raised text-slate-300 transition-colors hover:bg-slate-700/70 hover:text-slate-100 focus-visible:outline-2 focus-visible:outline-sky-400 focus-visible:outline-offset-2;
+  }
+  /* Glass panel used for the pass panel, dropdown and hint pill. */
+  .panel {
+    @apply rounded-2xl border border-slate-700/70 bg-surface/90 shadow-2xl shadow-black/60 backdrop-blur-xl;
+  }
+}
+
+/* ---- MapLibre: restyle its light controls to match the dark UI. ---- */
+.maplibregl-map {
+  font-family: var(--font-sans);
+}
+
+.maplibregl-ctrl-group {
+  @apply overflow-hidden rounded-xl border border-slate-700/80 bg-slate-900/85 shadow-lg shadow-black/40 backdrop-blur-xl;
+}
+.maplibregl-ctrl-group button {
+  @apply bg-transparent text-slate-100;
+}
+.maplibregl-ctrl-group button:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+.maplibregl-ctrl-group button + button {
+  border-top: 1px solid rgba(51, 65, 85, 0.8);
+}
+.maplibregl-ctrl-globe button {
+  @apply bg-slate-900/85 text-slate-100 shadow-lg shadow-black/40 backdrop-blur-xl;
+}
+.maplibregl-ctrl-globe button:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.maplibregl-ctrl-attrib {
+  @apply rounded-lg border border-slate-700/70 bg-slate-950/60 px-2 py-1 text-[11px] text-slate-400 backdrop-blur-xl;
+}
+.maplibregl-ctrl-attrib a {
+  @apply text-slate-300;
+}
+.maplibregl-ctrl-attrib-button {
+  @apply bg-slate-900/85 text-slate-300 backdrop-blur-xl;
 }

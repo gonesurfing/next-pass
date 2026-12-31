@@ -68,12 +68,20 @@ function PassRow({
 }) {
   const inner = (
     <>
-      <span className="font-semibold text-gray-900">{pass.satelliteName}</span>
-      <span className="font-mono text-xs text-gray-800">{formatUtc(pass.timeMs)}</span>
-      <span className="text-xs text-gray-500">{pass.swathHalfWidthKm * 2} km</span>
       <span
-        className={`rounded px-2 py-0.5 text-xs font-semibold ${
-          pass.isDay ? "bg-amber-100 text-amber-800" : "bg-indigo-100 text-indigo-800"
+        className={`h-2 w-2 shrink-0 rounded-full ${highlighted ? "bg-sky-400 shadow-[0_0_6px_rgba(56,189,248,0.8)]" : "bg-slate-600"}`}
+        aria-hidden="true"
+      />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate font-semibold text-slate-100">{pass.satelliteName}</span>
+        <span className="block font-mono text-xs text-sky-300/90">{formatUtc(pass.timeMs)}</span>
+      </span>
+      <span className="shrink-0 font-mono text-xs text-slate-400">{pass.swathHalfWidthKm * 2} km</span>
+      <span
+        className={`shrink-0 rounded-md px-2 py-0.5 text-xs font-semibold ring-1 ${
+          pass.isDay
+            ? "bg-amber-400/15 text-amber-300 ring-amber-400/30"
+            : "bg-violet-400/15 text-violet-300 ring-violet-400/30"
         }`}
       >
         {pass.isDay ? "Day" : "Night"}
@@ -84,8 +92,10 @@ function PassRow({
     return (
       <button
         onClick={() => onSelect(pass)}
-        className={`flex w-full items-center justify-between gap-3 rounded px-2 py-1 text-left text-gray-900 ${
-          highlighted ? "bg-blue-100 ring-1 ring-blue-400" : "hover:bg-gray-100"
+        className={`flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition-colors focus-visible:outline-2 focus-visible:outline-sky-400 ${
+          highlighted
+            ? "bg-sky-500/15 ring-1 ring-sky-400/50"
+            : "hover:bg-white/5 hover:ring-1 hover:ring-slate-700/60"
         }`}
         title={highlighted ? "Highlighted pass" : "Highlight this pass on the map"}
       >
@@ -93,7 +103,7 @@ function PassRow({
       </button>
     );
   }
-  return <div className="flex items-center justify-between gap-3 text-gray-900">{inner}</div>;
+  return <div className="flex items-center gap-3">{inner}</div>;
 }
 
 export function PassMap({ satellites }: { satellites: TleSatellite[] }) {
@@ -213,9 +223,11 @@ export function PassMap({ satellites }: { satellites: TleSatellite[] }) {
       },
     });
     mapRef.current = map;
-    map.addControl(new NavigationControl({ showCompass: true }), "top-right");
+    // top-left: the pass panel occupies the top-right, so the controls
+    // must not share that corner.
+    map.addControl(new NavigationControl({ showCompass: true }), "top-left");
     // Toggles globe <-> mercator; the style already starts on the globe.
-    map.addControl(new GlobeControl(), "top-right");
+    map.addControl(new GlobeControl(), "top-left");
 
     map.on("load", () => {
       map.addSource("swath", { type: "geojson", data: emptyFC() });
@@ -227,21 +239,21 @@ export function PassMap({ satellites }: { satellites: TleSatellite[] }) {
         id: "swath-fill",
         type: "fill",
         source: "swath",
-        paint: { "fill-color": "#2563eb", "fill-opacity": 0.15 },
+        paint: { "fill-color": "#38bdf8", "fill-opacity": 0.18 },
       });
       map.addLayer({
         id: "swath-outline",
         type: "line",
         source: "swath",
-        paint: { "line-color": "#2563eb", "line-width": 1 },
+        paint: { "line-color": "#7dd3fc", "line-width": 1 },
       });
       map.addLayer({
         id: "track",
         type: "line",
         source: "track",
         paint: {
-          "line-color": "#2563eb",
-          "line-width": 3,
+          "line-color": "#7dd3fc",
+          "line-width": 2.5,
           "line-dasharray": [6, 4],
         },
       });
@@ -250,21 +262,22 @@ export function PassMap({ satellites }: { satellites: TleSatellite[] }) {
         type: "circle",
         source: "selected-point",
         paint: {
-          "circle-radius": 6,
-          "circle-color": "#2563eb",
+          "circle-radius": 7,
+          "circle-color": "#38bdf8",
           "circle-stroke-width": 2,
           "circle-stroke-color": "#ffffff",
         },
       });
+      // Amber so the closest-approach point reads apart from the click.
       map.addLayer({
         id: "closest-point",
         type: "circle",
         source: "closest-point",
         paint: {
-          "circle-radius": 6,
-          "circle-color": "#2563eb",
+          "circle-radius": 7,
+          "circle-color": "#fbbf24",
           "circle-stroke-width": 2,
-          "circle-stroke-color": "#ffffff",
+          "circle-stroke-color": "#05080e",
         },
       });
       mapReadyRef.current = true;
@@ -296,20 +309,26 @@ export function PassMap({ satellites }: { satellites: TleSatellite[] }) {
       <div ref={containerRef} className="h-full w-full" />
 
       {!selected && (
-        <div className="pointer-events-none absolute bottom-4 left-4 rounded bg-white/80 px-3 py-2 text-sm text-gray-600 shadow">
+        <div className="panel pointer-events-none absolute bottom-4 left-4 flex items-center gap-2.5 px-4 py-2.5 text-sm text-slate-300">
+          <span className="h-2 w-2 animate-pulse rounded-full bg-sky-400" aria-hidden="true" />
           Click anywhere on the globe to see Sentinel passes for that point.
         </div>
       )}
 
       {selected && (
-        <aside className="absolute inset-x-3 bottom-3 max-h-[60vh] overflow-y-auto rounded-lg bg-white text-gray-900 shadow-lg ring-1 ring-gray-200 sm:inset-x-auto sm:bottom-auto sm:right-4 sm:top-4 sm:w-[340px] sm:max-h-[calc(100%-2rem)]">
-          <div className="flex items-center justify-between border-b border-gray-200 px-4 py-2">
-            <p className="text-xs text-gray-500">
-              {selected.lat.toFixed(4)}°, {selected.lng.toFixed(4)}°
-            </p>
+        <aside className="panel absolute inset-x-3 bottom-3 max-h-[60vh] overflow-y-auto sm:inset-x-auto sm:bottom-auto sm:right-4 sm:top-4 sm:w-[360px] sm:max-h-[calc(100%-2rem)]">
+          <div className="flex items-center justify-between gap-3 border-b border-slate-800/80 px-4 py-3">
+            <div className="min-w-0">
+              <p className="text-xs font-semibold tracking-wider text-slate-400 uppercase">
+                Selected point
+              </p>
+              <p className="font-mono text-sm text-sky-300">
+                {selected.lat.toFixed(4)}°, {selected.lng.toFixed(4)}°
+              </p>
+            </div>
             <button
               onClick={() => setSelected(null)}
-              className="rounded px-2 py-0.5 text-xs font-semibold text-gray-700 hover:bg-gray-100"
+              className="icon-btn shrink-0"
               aria-label="Close panel"
             >
               ✕
@@ -317,14 +336,19 @@ export function PassMap({ satellites }: { satellites: TleSatellite[] }) {
           </div>
           <div className="px-4 py-3">
             {satellites.length === 0 ? (
-              <p className="py-2 text-sm text-gray-500">
+              <p className="py-2 text-sm text-slate-400">
                 No birds selected — select at least one bird in the navbar.
               </p>
             ) : computing || !result ? (
-              <p className="py-2">Calculating passes…</p>
+              <div className="flex items-center gap-2.5 py-2 text-sm text-slate-300">
+                <span className="h-4 w-4 animate-spin rounded-full border-2 border-slate-700 border-t-sky-400" aria-hidden="true" />
+                Calculating passes…
+              </div>
             ) : (
               <>
-                <h3 className="mb-1 font-semibold">Last pass</h3>
+                <h3 className="mb-1.5 text-xs font-semibold tracking-wider text-slate-400 uppercase">
+                  Last pass
+                </h3>
                 {result.lastPass ? (
                   <PassRow
                     pass={result.lastPass}
@@ -332,10 +356,15 @@ export function PassMap({ satellites }: { satellites: TleSatellite[] }) {
                     onSelect={setHighlightedPass}
                   />
                 ) : (
-                  <p className="py-1 text-sm text-gray-500">No pass in the previous 24 hours.</p>
+                  <p className="py-1 text-sm text-slate-400">No pass in the previous 24 hours.</p>
                 )}
 
-                <h3 className="mb-1 mt-3 font-semibold">Next 48 hours</h3>
+                <h3 className="mb-1.5 mt-4 flex items-center gap-2 text-xs font-semibold tracking-wider text-slate-400 uppercase">
+                  Next 48 hours
+                  <span className="rounded-full border border-slate-700 bg-raised px-1.5 py-0.5 font-mono normal-case tracking-normal text-slate-300">
+                    {result.nextPasses.length}
+                  </span>
+                </h3>
                 {result.nextPasses.length > 0 ? (
                   <div className="space-y-1">
                     {result.nextPasses.map((pass) => (
@@ -348,19 +377,20 @@ export function PassMap({ satellites }: { satellites: TleSatellite[] }) {
                     ))}
                   </div>
                 ) : (
-                  <p className="py-1 text-sm text-gray-500">No passes in the next 48 hours.</p>
+                  <p className="py-1 text-sm text-slate-400">No passes in the next 48 hours.</p>
                 )}
 
                 {imagingPath && highlightedPass && (
-                  <p className="mt-2 text-xs text-gray-600">
-                    Highlighted: <strong>{highlightedPass.satelliteName}</strong> — point in swath{" "}
-                    {formatUtc(imagingPath.entryMs)} to {formatUtc(imagingPath.exitMs)} UTC
+                  <p className="mt-3 rounded-xl border border-sky-400/20 bg-sky-500/10 px-3 py-2.5 text-xs leading-relaxed text-slate-300">
+                    Highlighted: <strong className="text-slate-100">{highlightedPass.satelliteName}</strong> — point in swath{" "}
+                    <span className="font-mono text-sky-300">{formatUtc(imagingPath.entryMs)}</span> to{" "}
+                    <span className="font-mono text-sky-300">{formatUtc(imagingPath.exitMs)}</span> UTC
                     (dashed line = ground track and shaded area = swath
                     footprint, both extended ~3x along-track).
                   </p>
                 )}
 
-                <p className="mt-3 text-xs text-gray-500">
+                <p className="mt-3 text-xs leading-relaxed text-slate-500">
                   A pass means the swath contains the clicked point (Sentinel-2: 290 km,
                   Sentinel-1 IW: 250 km, Sentinel-3: 1400 km); the time shown is the
                   closest ground-track approach, in UTC. Sentinel-1 passes are

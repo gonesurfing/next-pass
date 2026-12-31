@@ -73,31 +73,60 @@ export function Navbar({
   // z-[1001] on the nav: above Leaflet's panes (400) / popups (700) /
   // controls (1000), so the birds dropdown renders over the map.
   return (
-    <nav className="relative z-[1001] flex flex-wrap items-center gap-x-3 gap-y-1 border-b px-4 py-2" aria-label="Navigation">
-      <h1 className="text-lg font-semibold leading-none">Next Pass</h1>
+    <nav
+      className="relative z-[1001] flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-slate-800/80 bg-base/80 px-4 py-3 shadow-sm backdrop-blur-xl sm:px-5"
+      aria-label="Navigation"
+    >
+      <div className="flex items-center gap-3">
+        {/* Orbit mark: ring + satellite dot. */}
+        <div className="relative h-9 w-9 shrink-0" aria-hidden="true">
+          <div className="absolute inset-0 rounded-full border border-sky-400/50" />
+          <div className="absolute left-1/2 top-1/2 h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.8)]" />
+          <div className="absolute right-0.5 top-0.5 h-1.5 w-1.5 rounded-full bg-amber-400" />
+        </div>
+        <div className="leading-tight">
+          <h1 className="text-base font-semibold tracking-tight text-slate-100">
+            Next Pass
+          </h1>
+          <p className="hidden text-[11px] font-medium tracking-wide text-slate-400 sm:block">
+            Sentinel-1 · 2 · 3 swath passes
+          </p>
+        </div>
+      </div>
 
-      {/* Compact status */}
-      {tle.status === "loading" && (
-        <span className="text-xs text-gray-600">Loading TLEs…</span>
-      )}
-      {tle.status === "ready" && (
-        <span
-          className="truncate text-xs text-gray-600"
-          title={
-            `${tle.data.source}\n` +
-            tle.data.satellites
-              .map((s) => `${s.name} epoch ${formatUtc(s.epochMs)}`)
-              .join("\n")
-          }
-        >
-          {tle.data.satellites.length} birds · fetched {formatUtc(tle.data.fetchedAt)}
-        </span>
-      )}
-      {tle.status === "error" && (
-        <span className="text-xs text-red-600" title={tle.message}>
-          TLEs unavailable
-        </span>
-      )}
+      {/* Compact status pill */}
+      <div className="flex items-center gap-2 rounded-full border border-slate-800 bg-raised/70 px-3 py-1.5 text-xs">
+        {tle.status === "loading" && (
+          <>
+            <span className="h-2 w-2 animate-pulse rounded-full bg-amber-400" />
+            <span className="text-slate-400">Loading TLEs…</span>
+          </>
+        )}
+        {tle.status === "ready" && (
+          <>
+            <span className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.7)]" />
+            <span
+              className="max-w-[22rem] truncate font-mono text-slate-300"
+              title={
+                `${tle.data.source}\n` +
+                tle.data.satellites
+                  .map((s) => `${s.name} epoch ${formatUtc(s.epochMs)}`)
+                  .join("\n")
+              }
+            >
+              {tle.data.satellites.length} birds · fetched {formatUtc(tle.data.fetchedAt)}
+            </span>
+          </>
+        )}
+        {tle.status === "error" && (
+          <>
+            <span className="h-2 w-2 rounded-full bg-red-400" />
+            <span className="text-red-300" title={tle.message}>
+              TLEs unavailable
+            </span>
+          </>
+        )}
+      </div>
 
       <div className="ml-auto flex items-center gap-2">
         <div className="relative" ref={birdsRef}>
@@ -107,48 +136,47 @@ export function Navbar({
             disabled={satellites.length === 0}
             aria-haspopup="true"
             aria-expanded={birdsOpen}
-            className="rounded border px-3 py-1 text-sm font-medium disabled:opacity-50"
+            className="btn"
           >
             {birdLabel}
+            <span aria-hidden="true" className="text-slate-400">{birdsOpen ? "▴" : "▾"}</span>
           </button>
           {birdsOpen && satellites.length > 0 && (
             <div
-              className="absolute right-0 top-full z-50 mt-1 w-64 rounded border bg-white p-2 shadow-lg dark:bg-gray-900"
+              className="panel absolute right-0 top-full z-50 mt-2 max-h-[70vh] w-72 overflow-y-auto p-3"
               role="group"
               aria-label="Select birds"
             >
-              <div className="mb-2 flex justify-between gap-2">
-                <button
-                  type="button"
-                  onClick={onSelectAll}
-                  className="rounded border px-2 py-0.5 text-xs font-medium hover:bg-gray-100 dark:hover:bg-gray-800"
-                >
-                  All
-                </button>
-                <button
-                  type="button"
-                  onClick={onSelectNone}
-                  className="rounded border px-2 py-0.5 text-xs font-medium hover:bg-gray-100 dark:hover:bg-gray-800"
-                >
-                  None
-                </button>
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <p className="text-xs font-semibold tracking-wider text-slate-400 uppercase">
+                  Select birds
+                </p>
+                <div className="flex gap-1.5">
+                  <button type="button" onClick={onSelectAll} className="btn-sm">
+                    All
+                  </button>
+                  <button type="button" onClick={onSelectNone} className="btn-sm">
+                    None
+                  </button>
+                </div>
               </div>
               {groups.map((group) => (
-                <div key={group.mission} className="mb-2 last:mb-0">
-                  <p className="mb-1 text-xs font-semibold text-gray-600 dark:text-gray-400">
+                <div key={group.mission} className="mb-3 last:mb-0">
+                  <p className="mb-1 px-1 text-xs font-semibold tracking-wider text-slate-400 uppercase">
                     {group.mission}
                   </p>
-                  <ul className="space-y-1">
+                  <ul className="space-y-0.5">
                     {group.satellites.map((sat) => (
                       <li key={sat.satnum}>
-                        <label className="flex cursor-pointer items-center gap-2 text-sm">
+                        <label className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-sm text-slate-100 transition-colors hover:bg-white/5">
                           <input
                             type="checkbox"
+                            className="h-4 w-4 shrink-0 cursor-pointer accent-sky-400"
                             checked={selectedSatnums === null || selectedSatnums.includes(sat.satnum)}
                             onChange={() => onToggleSatellite(sat.satnum)}
                           />
-                          <span>{sat.name}</span>
-                          <span className="ml-auto text-xs text-gray-500">
+                          <span className="truncate">{sat.name}</span>
+                          <span className="ml-auto shrink-0 font-mono text-[11px] text-slate-500">
                             epoch {formatUtc(sat.epochMs)}
                           </span>
                         </label>
@@ -165,7 +193,7 @@ export function Navbar({
           type="button"
           onClick={onRefresh}
           disabled={refreshing}
-          className="rounded border px-3 py-1 text-sm font-medium disabled:opacity-50"
+          className="btn btn-primary"
         >
           {refreshing ? "Refreshing…" : "Refresh TLEs"}
         </button>

@@ -82,7 +82,7 @@ export default function Home() {
   };
 
   return (
-    <main className="flex h-screen flex-col">
+    <main className="flex h-screen flex-col bg-base text-slate-100">
       <Navbar
         tle={tle}
         refreshing={refreshing}
@@ -97,10 +97,20 @@ export default function Home() {
         {tle.status === "ready" ? (
           <PassMap satellites={visibleSatellites} />
         ) : (
-          <div className="flex h-full items-center justify-center px-4 text-gray-600">
-            {tle.status === "loading"
-              ? "Loading TLEs…"
-              : "TLE data unavailable — use Refresh TLEs to retry."}
+          <div className="flex h-full flex-col items-center justify-center gap-3 px-4 text-sm text-slate-400">
+            {tle.status === "loading" ? (
+              <>
+                <span className="h-5 w-5 animate-spin rounded-full border-2 border-slate-700 border-t-sky-400" aria-hidden="true" />
+                <span>Loading TLEs…</span>
+              </>
+            ) : (
+              <>
+                <span className="rounded-full border border-red-400/30 bg-red-400/10 px-3 py-1 text-xs font-semibold text-red-300">
+                  TLE data unavailable
+                </span>
+                <span>Use Refresh TLEs to retry.</span>
+              </>
+            )}
           </div>
         )}
       </div>
