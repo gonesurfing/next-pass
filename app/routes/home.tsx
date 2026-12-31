@@ -2,13 +2,13 @@ import { useEffect, useState } from "react";
 import type { Route } from "./+types/home";
 import { Navbar, type TleState } from "../components/Navbar";
 import { PassMap } from "../components/PassMap";
-import { fetchSentinelTles, type TleFetchResult } from "../lib/tle";
+import { fetchTles, type TleFetchResult } from "../lib/tle";
 
 export const meta: Route.MetaFunction = () => [
-  { title: "Next Pass — Sentinel-1, Sentinel-2 & Sentinel-3 Swath Predictor" },
+  { title: "Next Pass — Sentinel-1, Sentinel-2, Sentinel-3 & Landsat 8/9 Swath Predictor" },
   {
     name: "description",
-    content: "Click anywhere to see the last and next Sentinel-1, Sentinel-2 and Sentinel-3 swath passes for that point, with the imaging path of the highlighted pass drawn on the map.",
+    content: "Click anywhere to see the last and next Sentinel-1, Sentinel-2, Sentinel-3 and Landsat 8/9 swath passes for that point, with the imaging path of the highlighted pass drawn on the map.",
   },
 ];
 
@@ -39,7 +39,7 @@ export default function Home() {
   const load = async (forceRefresh = false) => {
     setRefreshing(forceRefresh);
     try {
-      const data: TleFetchResult = await fetchSentinelTles(forceRefresh);
+      const data: TleFetchResult = await fetchTles(forceRefresh);
       setTle({ status: "ready", data });
     } catch (err) {
       setTle({

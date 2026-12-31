@@ -11,12 +11,15 @@ import type { TleSatellite } from "./tle";
  *   and acquisitions are scheduled, not continuous — treat these as
  *   approximate / candidate passes, not guaranteed acquisitions.
  * - Sentinel-3: 1400 km swath (OLCI / SLSTR single view) -> 700 km.
+ * - Landsat 8 / 9: 185 km swath (OLI, nadir-centred) -> 92.5 km. Optical
+ *   only, so acquisitions happen on daylight passes.
  */
 export const SWATH_HALF_WIDTH_KM = 145;
 export const SWATH_HALF_WIDTHS_KM: Record<string, number> = {
   "Sentinel-1": 125,
   "Sentinel-2": 145,
   "Sentinel-3": 700,
+  "Landsat": 92.5,
 };
 
 export interface Pass {
@@ -193,7 +196,7 @@ function isDaylight(lat: number, lng: number, dateMs: number): boolean {
 /**
  * Find every swath pass for a point: the most recent pass before `nowMs`
  * and all passes in the next 48 hours. A pass is a closest approach of
- * the ground track within the swath half-width (145 km).
+ * the ground track within the mission's swath half-width.
  */
 export function findPasses(
   satellites: TleSatellite[],

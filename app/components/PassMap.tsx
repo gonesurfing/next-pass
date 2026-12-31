@@ -378,7 +378,7 @@ export function PassMap({ satellites }: { satellites: TleSatellite[] }) {
       {!selected && (
         <div className="panel pointer-events-none absolute bottom-4 left-4 flex items-center gap-2.5 px-4 py-2.5 text-sm text-slate-300">
           <span className="h-2 w-2 animate-pulse rounded-full bg-sky-400" aria-hidden="true" />
-          Click anywhere on the globe to see Sentinel passes for that point.
+          Click anywhere on the globe to see satellite passes for that point.
         </div>
       )}
 
@@ -515,10 +515,11 @@ export function PassMap({ satellites }: { satellites: TleSatellite[] }) {
 
                 <p className="mt-3 text-xs leading-relaxed text-slate-500">
                   A pass means the swath contains the clicked point (Sentinel-2: 290 km,
-                  Sentinel-1 IW: 250 km, Sentinel-3: 1400 km); the time shown is the
-                  closest ground-track approach, in UTC. Sentinel-1 passes are
-                  approximate — its SAR swath is offset from the ground track and
-                  acquisitions are scheduled.
+                  Sentinel-1 IW: 250 km, Sentinel-3: 1400 km, Landsat 8/9: 185 km);
+                  the time shown is the closest ground-track approach, in UTC.
+                  Sentinel-1 passes are approximate — its SAR swath is offset from
+                  the ground track and acquisitions are scheduled. Landsat 8/9 are
+                  optical, so they acquire only on daylight passes.
                 </p>
               </>
             )}

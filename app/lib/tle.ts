@@ -27,6 +27,13 @@ interface MissionConfig {
   mission: string;
   /** Celes-Trak group query, e.g. "SENTINEL-1". */
   groupName: string;
+  /**
+   * Optional regex (case-insensitive) for TLE header names in this
+   * mission. Defaults to `^${mission}`; Landsat needs one because
+   * the headers are "LANDSAT 8" / "LANDSAT 9" and the LANDSAT group
+   * also contains Landsat 7, which must be excluded.
+   */
+  namePattern?: string;
   /** Per-satellite fallback: [NORAD catalog number, expected display name]. */
   fallbackIds: Array<[number, string]>;
 }
@@ -60,6 +67,16 @@ const MISSIONS: MissionConfig[] = [
     fallbackIds: [
       [41335, "Sentinel-3A"],
       [43437, "Sentinel-3B"],
+    ],
+  },
+  {
+    mission: "Landsat",
+    groupName: "LANDSAT",
+    namePattern: "^LANDSAT [89](\\s|$)",
+    // 8: 39084, 9: 49260. Headers are "LANDSAT 8" / "LANDSAT 9".
+    fallbackIds: [
+      [39084, "LANDSAT 8"],
+      [49260, "LANDSAT 9"],
     ],
   },
 ];
@@ -98,7 +115,8 @@ export function parseMissionTles(text: string, mission: string): TleSatellite[] 
     if (line1.startsWith("1 ") && line2.startsWith("2 ")) {
       const name = pendingName;
       pendingName = "";
-      if (new RegExp(`^${mission}`, "i").test(name)) {
+      const pattern = MISSIONS.find((m) => m.mission === mission)?.namePattern ?? `^${mission}`;
+      if (new RegExp(pattern, "i").test(name)) {
         const parsed = parseBlock(name, line1, line2, mission);
         if (parsed) out.push(parsed);
       }
@@ -148,7 +166,7 @@ async function fetchText(url: string, attempts = 2, timeoutMs = 10_000): Promise
 // serves CORS, so this works browser-side).
 const MIRROR_URL = "https://raw.githubusercontent.com/jtmiclat/celestrak-historical/main/raw-data/tle-data.txt";
 
-const CACHE_KEY = "next-pass:tle-cache-v2"; // v2: now caches all missions
+const CACHE_KEY = "next-pass:tle-cache-v3"; // v3: now caches Landsat 8/9 too
 const CACHE_MAX_AGE_MS = 60 * 60 * 1000; // refresh hourly
 
 interface CachedTle {
@@ -237,15 +255,15 @@ async function refreshFromCelestrakInBackground(): Promise<void> {
 let inflight: Promise<TleFetchResult> | null = null;
 
 /**
- * Fetch Sentinel-1/2/3 TLEs (browser-side, no backend). Mirror-first:
+ * Fetch Sentinel-1/2/3 and Landsat 8/9 TLEs (browser-side, no backend). Mirror-first:
  * the GitHub mirror loads in well under a second even when Celes-Trak
  * stalls or 403s, and a background refresh keeps the cache fresh.
  * Returns cached data (under an hour old) unless `forceRefresh` is set.
  * Concurrent calls share one in-flight fetch (StrictMode double-effects).
  */
-export async function fetchSentinelTles(forceRefresh = false): Promise<TleFetchResult> {
+export async function fetchTles(forceRefresh = false): Promise<TleFetchResult> {
   if (!forceRefresh && inflight) return inflight;
-  const promise = fetchSentinelTlesImpl(forceRefresh);
+  const promise = fetchTlesImpl(forceRefresh);
   inflight = promise;
   try {
     return await promise;
@@ -254,7 +272,7 @@ export async function fetchSentinelTles(forceRefresh = false): Promise<TleFetchR
   }
 }
 
-async function fetchSentinelTlesImpl(forceRefresh = false): Promise<TleFetchResult> {
+async function fetchTlesImpl(forceRefresh = false): Promise<TleFetchResult> {
   const cached = readCacheRaw();
   if (!forceRefresh && cached && Date.now() - cached.fetchedAt <= CACHE_MAX_AGE_MS) {
     const satellites = parseCached(cached.text);
@@ -290,7 +308,7 @@ async function fetchSentinelTlesImpl(forceRefresh = false): Promise<TleFetchResu
         void refreshFromCelestrakInBackground();
         return { satellites, source, fetchedAt };
       }
-      failures.push("GitHub mirror returned no Sentinel records");
+      failures.push("GitHub mirror returned no records");
     } catch (err) {
       failures.push(err instanceof Error ? err.message : String(err));
     }
@@ -359,5 +377,5 @@ async function fetchSentinelTlesImpl(forceRefresh = false): Promise<TleFetchResu
       };
     }
   }
-  throw new Error(`No Sentinel TLEs could be fetched (${failures.join("; ")})`);
+  throw new Error(`No TLEs could be fetched (${failures.join("; ")})`);
 }

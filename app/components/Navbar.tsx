@@ -89,7 +89,7 @@ export function Navbar({
             Next Pass
           </h1>
           <p className="hidden text-[11px] font-medium tracking-wide text-slate-400 sm:block">
-            Sentinel-1 · 2 · 3 swath passes
+            Sentinel-1 · 2 · 3 · Landsat 8 · 9 swath passes
           </p>
         </div>
       </div>
