@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { GlobeControl, Map, NavigationControl, GeoJSONSource, setWorkerUrl } from "maplibre-gl";
 import type { FeatureCollection } from "geojson";
 import "maplibre-gl/dist/maplibre-gl.css";
@@ -131,6 +131,9 @@ export function PassMap({ satellites }: { satellites: TleSatellite[] }) {
   const [highlightedPass, setHighlightedPass] = useState<Pass | null>(null);
   const [cloudCoverage, setCloudCoverage] = useState<CloudCoverage | null>(null);
   const [cloudState, setCloudState] = useState<"idle" | "loading" | "ready" | "error">("idle");
+  // Bottom-sheet drag offset (mobile grabber); >90px on release dismisses.
+  const [dragY, setDragY] = useState(0);
+  const dragRef = useRef<{ startY: number; y: number } | null>(null);
   const requestRef = useRef(0);
 
   // Compute passes whenever a new point is picked.
@@ -346,6 +349,24 @@ export function PassMap({ satellites }: { satellites: TleSatellite[] }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [imagingPath, selected, closestPoint]);
 
+  // Grabber drag handlers: follow the finger, dismiss past 90px, else snap back.
+  const onGrabberPointerDown = (e: PointerEvent<HTMLDivElement>) => {
+    e.currentTarget.setPointerCapture(e.pointerId);
+    dragRef.current = { startY: e.clientY, y: 0 };
+    setDragY(0);
+  };
+  const onGrabberPointerMove = (e: PointerEvent<HTMLDivElement>) => {
+    if (!dragRef.current) return;
+    const y = Math.max(0, e.clientY - dragRef.current.startY);
+    dragRef.current.y = y;
+    setDragY(y);
+  };
+  const onGrabberPointerUp = () => {
+    setDragY(0);
+    if (dragRef.current && dragRef.current.y > 90) setSelected(null);
+    dragRef.current = null;
+  };
+
   const highlightedCloud = cloudCoverage && highlightedPass ? cloudCoverAt(cloudCoverage, highlightedPass.timeMs) : null;
   const nowCloud = cloudCoverage ? cloudCoverAt(cloudCoverage, Date.now()) : null;
   const hourFmt = (ms: number) => `${formatUtc(ms).slice(11, 19)} UTC`;
@@ -362,7 +383,25 @@ export function PassMap({ satellites }: { satellites: TleSatellite[] }) {
       )}
 
       {selected && (
-        <aside className="panel absolute inset-x-3 bottom-3 max-h-[60vh] overflow-y-auto sm:inset-x-auto sm:bottom-auto sm:right-4 sm:top-4 sm:w-[360px] sm:max-h-[calc(100%-2rem)]">
+        <>
+          {/* Dim the map behind the sheet on phones; tap to dismiss. */}
+          <div className="backdrop-in absolute inset-0 z-10 bg-black/55 sm:hidden" onClick={() => setSelected(null)} />
+          <aside
+            className="panel sheet-in absolute z-20 inset-x-0 bottom-0 max-h-[60dvh] overflow-y-auto rounded-t-3xl sm:inset-x-auto sm:bottom-auto sm:right-4 sm:top-4 sm:w-[360px] sm:max-h-[calc(100%-2rem)] sm:rounded-2xl"
+            style={dragY ? { transform: `translateY(${dragY}px)` } : undefined}
+          >
+            {/* Grabber: drag down to dismiss (mobile only). */}
+            <div
+              className="flex touch-none justify-center pb-2 pt-3 sm:hidden"
+              role="button"
+              aria-label="Drag down to close"
+              onPointerDown={onGrabberPointerDown}
+              onPointerMove={onGrabberPointerMove}
+              onPointerUp={onGrabberPointerUp}
+              onPointerCancel={onGrabberPointerUp}
+            >
+              <div className="h-1.5 w-11 touch-none rounded-full bg-slate-500/70" />
+            </div>
           <div className="flex items-center justify-between gap-3 border-b border-slate-800/80 px-4 py-3">
             <div className="min-w-0">
               <p className="text-xs font-semibold tracking-wider text-slate-400 uppercase">
@@ -380,7 +419,7 @@ export function PassMap({ satellites }: { satellites: TleSatellite[] }) {
               ✕
             </button>
           </div>
-          <div className="px-4 py-3">
+          <div className="px-4 pb-[calc(0.75rem+env(safe-area-inset-bottom))] pt-3 sm:pb-3">
             <h3 className="mb-1.5 text-xs font-semibold tracking-wider text-slate-400 uppercase">
               Sky cover
             </h3>
@@ -484,7 +523,8 @@ export function PassMap({ satellites }: { satellites: TleSatellite[] }) {
               </>
             )}
           </div>
-        </aside>
+          </aside>
+        </>
       )}
     </div>
   );

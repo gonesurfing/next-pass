@@ -82,7 +82,7 @@ export default function Home() {
   };
 
   return (
-    <main className="flex h-screen flex-col bg-base text-slate-100">
+    <main className="flex h-dvh flex-col bg-base text-slate-100">
       <Navbar
         tle={tle}
         refreshing={refreshing}

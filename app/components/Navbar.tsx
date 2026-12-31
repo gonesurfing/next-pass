@@ -74,7 +74,7 @@ export function Navbar({
   // controls (1000), so the birds dropdown renders over the map.
   return (
     <nav
-      className="relative z-[1001] flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-slate-800/80 bg-base/80 px-4 py-3 shadow-sm backdrop-blur-xl sm:px-5"
+      className="relative z-[1001] flex flex-col gap-y-2 border-b border-slate-800/80 bg-base/80 px-4 py-2 shadow-sm backdrop-blur-xl sm:flex-row sm:items-center sm:gap-x-4 sm:gap-y-0 sm:px-5 sm:py-3"
       aria-label="Navigation"
     >
       <div className="flex items-center gap-3">
@@ -94,8 +94,9 @@ export function Navbar({
         </div>
       </div>
 
-      {/* Compact status pill */}
-      <div className="flex items-center gap-2 rounded-full border border-slate-800 bg-raised/70 px-3 py-1.5 text-xs">
+      {/* Pill + buttons share a row below the title on phones; one row on desktop. */}
+      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 sm:flex-1">
+        <div className="flex min-w-0 items-center gap-2 rounded-full border border-slate-800 bg-raised/70 px-2.5 py-1 text-xs">
         {tle.status === "loading" && (
           <>
             <span className="h-2 w-2 animate-pulse rounded-full bg-amber-400" />
@@ -106,7 +107,7 @@ export function Navbar({
           <>
             <span className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.7)]" />
             <span
-              className="max-w-[22rem] truncate font-mono text-slate-300"
+              className="truncate font-mono text-slate-300"
               title={
                 `${tle.data.source}\n` +
                 tle.data.satellites
@@ -114,7 +115,7 @@ export function Navbar({
                   .join("\n")
               }
             >
-              {tle.data.satellites.length} birds · fetched {formatUtc(tle.data.fetchedAt)}
+              {tle.data.satellites.length} birds<span className="hidden sm:inline"> · fetched {formatUtc(tle.data.fetchedAt)}</span>
             </span>
           </>
         )}
@@ -126,10 +127,12 @@ export function Navbar({
             </span>
           </>
         )}
-      </div>
+        </div>
 
-      <div className="ml-auto flex items-center gap-2">
-        <div className="relative" ref={birdsRef}>
+        {/* Anchor the dropdown to the whole button row, not the Birds button alone,
+            or right-0 leaves it extending past the left edge on phones. */}
+        <div className="relative ml-auto flex items-center gap-2">
+        <div ref={birdsRef}>
           <button
             type="button"
             onClick={() => setBirdsOpen((open) => !open)}
@@ -143,7 +146,7 @@ export function Navbar({
           </button>
           {birdsOpen && satellites.length > 0 && (
             <div
-              className="panel absolute right-0 top-full z-50 mt-2 max-h-[70vh] w-96 max-w-[calc(100vw-2rem)] overflow-y-auto p-3"
+              className="panel absolute right-0 top-full z-50 mt-2 max-h-[calc(100dvh-10rem)] w-96 max-w-[calc(100vw-2rem)] overflow-y-auto p-3"
               role="group"
               aria-label="Select birds"
             >
@@ -197,6 +200,7 @@ export function Navbar({
         >
           {refreshing ? "Refreshing…" : "Refresh TLEs"}
         </button>
+        </div>
       </div>
     </nav>
   );
