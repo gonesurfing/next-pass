@@ -71,7 +71,7 @@ directly from the browser. No API keys are required.
 | Orbital elements (cache) | `localStorage` (`next-pass:tle-cache-v3`) | TLEs cached for up to 1 hour; an expired cache is still used as a last resort, since TLEs stay valid for days. |
 | Sky cover (US) | [NOAA NDFD via `api.weather.gov`](https://api.weather.gov) | `/points/{lat},{lng}` resolves a point to a forecast grid; the raw gridpoint endpoint's `skyCover` values (percentage of sky covered by cloud) are used — the hourly forecast endpoint only carries text/icon, not the numeric value. |
 | Sky cover (worldwide fallback) | [Open-Meteo](https://api.open-meteo.com/v1/forecast) | Hourly `cloud_cover` (total cloud-cover percentage), `past_days=1` + `forecast_days=3` to span the −24 h / +48 h pass window. Used outside US NDFD coverage (where `api.weather.gov` returns 404) or if NDFD fails. |
-| Base map imagery | [Esri World Imagery](https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer) | Raster tiles (`/tile/{z}/{y}/{x}`), z 0–19. Attribution: © Esri, Maxar, Earthstar Geographics. |
+| Base map imagery | [EOxCloudless](https://cloudless.eox.at/) | Sentinel-2 cloud-free mosaic (2025), raster WMTS tiles (`/default/g/{z}/{y}/{x}.jpg`), z 0–18. CC BY-NC-SA 4.0 (non-commercial use). Attribution: EOxCloudless by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2025). |
 | Fonts | Google Fonts | Inter and JetBrains Mono via `fonts.googleapis.com` / `fonts.gstatic.com`. |
 
 ## Limitations
