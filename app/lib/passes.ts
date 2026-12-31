@@ -313,10 +313,12 @@ function unwrapLngs(points: Array<{ lat: number; lng: number; timeMs?: number }>
 /**
  * Imaging path for one pass: the ground-track segment while the target is
  * within the swath, plus the two swath edges offset perpendicular to it.
- * Samples SGP4 every 10 s around the closest approach (up to +-15 min),
+ * Samples SGP4 every 2 s around the closest approach (up to +-15 min),
  * keeping the contiguous segment containing the closest approach.
- * Cheap (~180 propagations); call only for the highlighted pass. The 10 s
- * step matters: a Sentinel-1/2 swath chord can be as short as ~15 s.
+ * ~900 propagations; call only for the highlighted pass. The 2 s step
+ * matters: a grazing Sentinel-1/2 swath chord can be only a few seconds
+ * long, and a 10 s grid would miss it entirely, collapsing the path to
+ * a single fallback point (no track or swath drawn).
  */
 export function imagingPathForPass(
   satrec: satellite.SatRec,
@@ -324,7 +326,7 @@ export function imagingPathForPass(
   lat: number,
   lng: number,
 ): ImagingPath {
-  const stepMs = 10_000;
+  const stepMs = 2_000;
   const windowMs = 15 * 60_000;
   const sampled: Array<{ timeMs: number; lat: number; lng: number; distanceKm: number }> = [];
   for (let t = pass.timeMs - windowMs; t <= pass.timeMs + windowMs; t += stepMs) {

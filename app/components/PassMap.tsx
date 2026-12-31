@@ -1,19 +1,60 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { CircleMarker, MapContainer, Marker, Polygon, Polyline, Popup, TileLayer, useMap } from "react-leaflet";
-import type { LeafletMouseEvent } from "leaflet";
-import "leaflet/dist/leaflet.css";
+import { GlobeControl, Map, NavigationControl, GeoJSONSource, setWorkerUrl } from "maplibre-gl";
+import type { FeatureCollection } from "geojson";
+import "maplibre-gl/dist/maplibre-gl.css";
 import { findPasses, formatUtc, imagingPathForPass, type Pass, type PassResult } from "../lib/passes";
 import type { TleSatellite } from "../lib/tle";
 
-function ClickListener({ onClick }: { onClick: (e: LeafletMouseEvent) => void }) {
-  const map = useMap();
-  useEffect(() => {
-    map.on("click", onClick);
-    return () => {
-      map.off("click", onClick);
-    };
-  }, [map, onClick]);
-  return null;
+// Esri World Imagery raster tiles. MapLibre substitutes {x}/{y} into the
+// template, so the {y}/{x} order below matches Esri's /tile/{z}/{y}/{x}.
+const STYLE = {
+  version: 8 as const,
+  projection: { type: "globe" as const },
+  sources: {
+    imagery: {
+      type: "raster" as const,
+      tiles: [
+        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+      ],
+      tileSize: 256,
+      minzoom: 0,
+      maxzoom: 19,
+      attribution: "Imagery © Esri, Maxar, Earthstar Geographics",
+    },
+  },
+  layers: [
+    { id: "imagery", type: "raster" as const, source: "imagery" },
+  ],
+};
+
+function emptyFC(): FeatureCollection {
+  return { type: "FeatureCollection", features: [] };
+}
+
+function pointFC(lng: number, lat: number): FeatureCollection {
+  return {
+    type: "FeatureCollection",
+    features: [{ type: "Feature", geometry: { type: "Point", coordinates: [lng, lat] }, properties: {} }],
+  };
+}
+
+function lineFC(coords: Array<[number, number]>): FeatureCollection {
+  if (coords.length < 2) return emptyFC();
+  return {
+    type: "FeatureCollection",
+    features: [{ type: "Feature", geometry: { type: "LineString", coordinates: coords }, properties: {} }],
+  };
+}
+
+function polygonFC(ring: Array<[number, number]>): FeatureCollection {
+  if (ring.length < 3) return emptyFC();
+  const closed = ring[0][0] === ring[ring.length - 1][0] && ring[0][1] === ring[ring.length - 1][1]
+    ? ring
+    : [...ring, ring[0]];
+  return {
+    type: "FeatureCollection",
+    features: [{ type: "Feature", geometry: { type: "Polygon", coordinates: [closed] }, properties: {} }],
+  };
 }
 
 function PassRow({
@@ -27,8 +68,8 @@ function PassRow({
 }) {
   const inner = (
     <>
-      <span className="font-semibold">{pass.satelliteName}</span>
-      <span className="font-mono text-xs">{formatUtc(pass.timeMs)}</span>
+      <span className="font-semibold text-gray-900">{pass.satelliteName}</span>
+      <span className="font-mono text-xs text-gray-800">{formatUtc(pass.timeMs)}</span>
       <span className="text-xs text-gray-500">{pass.swathHalfWidthKm * 2} km</span>
       <span
         className={`rounded px-2 py-0.5 text-xs font-semibold ${
@@ -43,7 +84,7 @@ function PassRow({
     return (
       <button
         onClick={() => onSelect(pass)}
-        className={`flex w-full items-center justify-between gap-3 rounded px-2 py-1 text-left ${
+        className={`flex w-full items-center justify-between gap-3 rounded px-2 py-1 text-left text-gray-900 ${
           highlighted ? "bg-blue-100 ring-1 ring-blue-400" : "hover:bg-gray-100"
         }`}
         title={highlighted ? "Highlighted pass" : "Highlight this pass on the map"}
@@ -52,19 +93,20 @@ function PassRow({
       </button>
     );
   }
-  return <div className="flex items-center justify-between gap-3">{inner}</div>;
+  return <div className="flex items-center justify-between gap-3 text-gray-900">{inner}</div>;
 }
 
 export function PassMap({ satellites }: { satellites: TleSatellite[] }) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const mapRef = useRef<Map | null>(null);
+  const mapReadyRef = useRef(false);
   const [selected, setSelected] = useState<{ lat: number; lng: number } | null>(null);
   const [result, setResult] = useState<PassResult | null>(null);
   const [computing, setComputing] = useState(false);
   const [highlightedPass, setHighlightedPass] = useState<Pass | null>(null);
-  const markerRef = useRef<import("leaflet").Marker | null>(null);
   const requestRef = useRef(0);
 
-  // Compute passes whenever a new point is picked (previous marker/popup
-  // is replaced, so a new click clears the old result).
+  // Compute passes whenever a new point is picked.
   useEffect(() => {
     if (!selected || satellites.length === 0) {
       setResult(null);
@@ -75,7 +117,7 @@ export function PassMap({ satellites }: { satellites: TleSatellite[] }) {
     setComputing(true);
     setResult(null);
     const nowMs = Date.now();
-    // Yield so the popup can show "Calculating…" before the search runs.
+    // Yield so the panel can show "Calculating…" before the search runs.
     const timer = setTimeout(() => {
       const found = findPasses(satellites, selected.lat, selected.lng, nowMs);
       if (requestRef.current === requestId) {
@@ -92,13 +134,6 @@ export function PassMap({ satellites }: { satellites: TleSatellite[] }) {
     setHighlightedPass(result?.nextPasses[0] ?? result?.lastPass ?? null);
   }, [result]);
 
-  // Open the popup as soon as the marker for the new click mounts.
-  useEffect(() => {
-    if (!selected) return;
-    const timer = setTimeout(() => markerRef.current?.openPopup(), 50);
-    return () => clearTimeout(timer);
-  }, [selected]);
-
   // Imaging path (ground track + swath footprint) for the highlighted pass
   // only — ~60 SGP4 propagations, cheap enough to recompute on highlight.
   const imagingPath = useMemo(() => {
@@ -112,110 +147,228 @@ export function PassMap({ satellites }: { satellites: TleSatellite[] }) {
     imagingPath?.center[0] ?? { lat: 0, lng: 0, timeMs: 0 },
   );
 
-  const handleClick = (e: LeafletMouseEvent) => {
-    setSelected({ lat: e.latlng.lat, lng: e.latlng.lng });
+  // Latest values for the imperative map sync (called from the load handler
+  // and from the sync effect below).
+  const selectedRef = useRef(selected);
+  selectedRef.current = selected;
+  const imagingPathRef = useRef(imagingPath);
+  imagingPathRef.current = imagingPath;
+  const closestPointRef = useRef(closestPoint);
+  closestPointRef.current = closestPoint;
+
+  const setSourceData = (map: Map, id: string, data: FeatureCollection) => {
+    const src = map.getSource(id);
+    if (src instanceof GeoJSONSource) src.setData(data);
   };
 
-  return (
-    <MapContainer center={[39.5, -98.5]} zoom={4} className="h-full w-full">
-      <ClickListener onClick={handleClick} />
-      <TileLayer
-        url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
-        attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-      />
+  const syncLayers = (map: Map) => {
+    const sel = selectedRef.current;
+    setSourceData(map, "selected-point", sel ? pointFC(sel.lng, sel.lat) : emptyFC());
 
-      {imagingPath && (
-        <>
-          {imagingPath.left.length >= 2 && (
-            <Polygon
-              positions={[...imagingPath.left, ...imagingPath.right.slice().reverse()]}
-              fillColor="#2563eb"
-              fillOpacity={0.15}
-              color="#2563eb"
-              weight={1}
-            />
-          )}
-          {imagingPath.center.length >= 2 && (
-            <Polyline
-              positions={imagingPath.center.map((p) => [p.lat, p.lng] as [number, number])}
-              color="#2563eb"
-              weight={3}
-              dashArray="6 4"
-            />
-          )}
-          {closestPoint && (
-            <CircleMarker center={[closestPoint.lat, closestPoint.lng]} radius={6} color="#2563eb" fillColor="#2563eb" />
-          )}
-        </>
+    const path = imagingPathRef.current;
+    const closest = closestPointRef.current;
+    if (path && path.left.length >= 2 && path.right.length >= 2) {
+      // Left/right are [lat, lng] tuples, unwrapped across the antimeridian
+      // (same convention as the old Leaflet polygon) — keep them unwrapped
+      // so the swath stays continuous.
+      const ring: Array<[number, number]> = [
+        ...path.left.map(([lat, lng]) => [lng, lat] as [number, number]),
+        ...path.right.slice().reverse().map(([lat, lng]) => [lng, lat] as [number, number]),
+      ];
+      setSourceData(map, "swath", polygonFC(ring));
+    } else {
+      setSourceData(map, "swath", emptyFC());
+    }
+    setSourceData(
+      map,
+      "track",
+      path && path.center.length >= 2
+        ? lineFC(path.center.map((p) => [p.lng, p.lat] as [number, number]))
+        : emptyFC(),
+    );
+    setSourceData(
+      map,
+      "closest-point",
+      path && closest ? pointFC(closest.lng, closest.lat) : emptyFC(),
+    );
+  };
+
+  // Create the map once. SPA mode (ssr: false), so WebGL runs client-only.
+  // Point MapLibre at the worker file served/copied by the Vite plugin
+  // (vite.config.ts) — its default ./maplibre-gl-worker.mjs URL is never
+  // emitted by the bundler, so GeoJSON layers would never tile.
+  useEffect(() => {
+    setWorkerUrl(`${import.meta.env.BASE_URL}maplibre-gl-worker.mjs`);
+    if (!containerRef.current) return;
+    const map = new Map({
+      container: containerRef.current,
+      style: STYLE,
+      center: [-98.5, 39.5],
+      zoom: 1.6,
+      attributionControl: {
+        compact: false,
+        customAttribution: "Imagery © Esri, Maxar, Earthstar Geographics",
+      },
+    });
+    mapRef.current = map;
+    map.addControl(new NavigationControl({ showCompass: true }), "top-right");
+    // Toggles globe <-> mercator; the style already starts on the globe.
+    map.addControl(new GlobeControl(), "top-right");
+
+    map.on("load", () => {
+      map.addSource("swath", { type: "geojson", data: emptyFC() });
+      map.addSource("track", { type: "geojson", data: emptyFC() });
+      map.addSource("selected-point", { type: "geojson", data: emptyFC() });
+      map.addSource("closest-point", { type: "geojson", data: emptyFC() });
+
+      map.addLayer({
+        id: "swath-fill",
+        type: "fill",
+        source: "swath",
+        paint: { "fill-color": "#2563eb", "fill-opacity": 0.15 },
+      });
+      map.addLayer({
+        id: "swath-outline",
+        type: "line",
+        source: "swath",
+        paint: { "line-color": "#2563eb", "line-width": 1 },
+      });
+      map.addLayer({
+        id: "track",
+        type: "line",
+        source: "track",
+        paint: {
+          "line-color": "#2563eb",
+          "line-width": 3,
+          "line-dasharray": [6, 4],
+        },
+      });
+      map.addLayer({
+        id: "selected-point",
+        type: "circle",
+        source: "selected-point",
+        paint: {
+          "circle-radius": 6,
+          "circle-color": "#2563eb",
+          "circle-stroke-width": 2,
+          "circle-stroke-color": "#ffffff",
+        },
+      });
+      map.addLayer({
+        id: "closest-point",
+        type: "circle",
+        source: "closest-point",
+        paint: {
+          "circle-radius": 6,
+          "circle-color": "#2563eb",
+          "circle-stroke-width": 2,
+          "circle-stroke-color": "#ffffff",
+        },
+      });
+      mapReadyRef.current = true;
+      syncLayers(map);
+    });
+
+    map.on("click", (e) => {
+      setSelected({ lat: e.lngLat.lat, lng: e.lngLat.lng });
+    });
+
+    return () => {
+      mapReadyRef.current = false;
+      map.remove();
+      mapRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Keep the GeoJSON layers in step with the highlighted pass / selection.
+  useEffect(() => {
+    if (mapReadyRef.current && mapRef.current) {
+      syncLayers(mapRef.current);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [imagingPath, selected, closestPoint]);
+
+  return (
+    <div className="relative h-full w-full">
+      <div ref={containerRef} className="h-full w-full" />
+
+      {!selected && (
+        <div className="pointer-events-none absolute bottom-4 left-4 rounded bg-white/80 px-3 py-2 text-sm text-gray-600 shadow">
+          Click anywhere on the globe to see Sentinel passes for that point.
+        </div>
       )}
 
       {selected && (
-        <Marker
-          key={`${selected.lat},${selected.lng}`}
-          ref={markerRef}
-          position={[selected.lat, selected.lng]}
-        >
-          <Popup maxWidth={360} minWidth={280}>
-            <div className="max-h-[60vh] overflow-y-auto">
-              <p className="mb-2 text-xs text-gray-500">
-                {selected.lat.toFixed(4)}°, {selected.lng.toFixed(4)}°
+        <aside className="absolute inset-x-3 bottom-3 max-h-[60vh] overflow-y-auto rounded-lg bg-white text-gray-900 shadow-lg ring-1 ring-gray-200 sm:inset-x-auto sm:bottom-auto sm:right-4 sm:top-4 sm:w-[340px] sm:max-h-[calc(100%-2rem)]">
+          <div className="flex items-center justify-between border-b border-gray-200 px-4 py-2">
+            <p className="text-xs text-gray-500">
+              {selected.lat.toFixed(4)}°, {selected.lng.toFixed(4)}°
+            </p>
+            <button
+              onClick={() => setSelected(null)}
+              className="rounded px-2 py-0.5 text-xs font-semibold text-gray-700 hover:bg-gray-100"
+              aria-label="Close panel"
+            >
+              ✕
+            </button>
+          </div>
+          <div className="px-4 py-3">
+            {satellites.length === 0 ? (
+              <p className="py-2 text-sm text-gray-500">
+                No birds selected — select at least one bird in the navbar.
               </p>
-              {satellites.length === 0 ? (
-                <p className="py-2 text-sm text-gray-500">
-                  No birds selected — select at least one bird in the navbar.
-                </p>
-              ) : computing || !result ? (
-                <p className="py-2">Calculating passes…</p>
-              ) : (
-                <>
-                  <h3 className="mb-1 font-semibold">Last pass</h3>
-                  {result.lastPass ? (
-                    <PassRow
-                      pass={result.lastPass}
-                      highlighted={highlightedPass?.satnum === result.lastPass.satnum && highlightedPass?.timeMs === result.lastPass.timeMs}
-                      onSelect={setHighlightedPass}
-                    />
-                  ) : (
-                    <p className="py-1 text-sm text-gray-500">No pass in the previous 24 hours.</p>
-                  )}
+            ) : computing || !result ? (
+              <p className="py-2">Calculating passes…</p>
+            ) : (
+              <>
+                <h3 className="mb-1 font-semibold">Last pass</h3>
+                {result.lastPass ? (
+                  <PassRow
+                    pass={result.lastPass}
+                    highlighted={highlightedPass?.satnum === result.lastPass.satnum && highlightedPass?.timeMs === result.lastPass.timeMs}
+                    onSelect={setHighlightedPass}
+                  />
+                ) : (
+                  <p className="py-1 text-sm text-gray-500">No pass in the previous 24 hours.</p>
+                )}
 
-                  <h3 className="mb-1 mt-3 font-semibold">Next 48 hours</h3>
-                  {result.nextPasses.length > 0 ? (
-                    <div className="space-y-1">
-                      {result.nextPasses.map((pass) => (
-                        <PassRow
-                          key={`${pass.satnum}-${pass.timeMs}`}
-                          pass={pass}
-                          highlighted={highlightedPass?.satnum === pass.satnum && highlightedPass?.timeMs === pass.timeMs}
-                          onSelect={setHighlightedPass}
-                        />
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="py-1 text-sm text-gray-500">No passes in the next 48 hours.</p>
-                  )}
+                <h3 className="mb-1 mt-3 font-semibold">Next 48 hours</h3>
+                {result.nextPasses.length > 0 ? (
+                  <div className="space-y-1">
+                    {result.nextPasses.map((pass) => (
+                      <PassRow
+                        key={`${pass.satnum}-${pass.timeMs}`}
+                        pass={pass}
+                        highlighted={highlightedPass?.satnum === pass.satnum && highlightedPass?.timeMs === pass.timeMs}
+                        onSelect={setHighlightedPass}
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  <p className="py-1 text-sm text-gray-500">No passes in the next 48 hours.</p>
+                )}
 
-                  {imagingPath && highlightedPass && (
-                    <p className="mt-2 text-xs text-gray-600">
-                      Highlighted: <strong>{highlightedPass.satelliteName}</strong> — point in swath{" "}
-                      {formatUtc(imagingPath.entryMs)} to {formatUtc(imagingPath.exitMs)} UTC
-                      (dashed line = ground track, shaded area = swath footprint).
-                    </p>
-                  )}
-
-                  <p className="mt-3 text-xs text-gray-500">
-                    A pass means the swath contains the clicked point (Sentinel-2: 290 km,
-                    Sentinel-1 IW: 250 km, Sentinel-3: 1400 km); the time shown is the
-                    closest ground-track approach, in UTC. Sentinel-1 passes are
-                    approximate — its SAR swath is offset from the ground track and
-                    acquisitions are scheduled.
+                {imagingPath && highlightedPass && (
+                  <p className="mt-2 text-xs text-gray-600">
+                    Highlighted: <strong>{highlightedPass.satelliteName}</strong> — point in swath{" "}
+                    {formatUtc(imagingPath.entryMs)} to {formatUtc(imagingPath.exitMs)} UTC
+                    (dashed line = ground track, shaded area = swath footprint).
                   </p>
-                </>
-              )}
-            </div>
-          </Popup>
-        </Marker>
+                )}
+
+                <p className="mt-3 text-xs text-gray-500">
+                  A pass means the swath contains the clicked point (Sentinel-2: 290 km,
+                  Sentinel-1 IW: 250 km, Sentinel-3: 1400 km); the time shown is the
+                  closest ground-track approach, in UTC. Sentinel-1 passes are
+                  approximate — its SAR swath is offset from the ground track and
+                  acquisitions are scheduled.
+                </p>
+              </>
+            )}
+          </div>
+        </aside>
       )}
-    </MapContainer>
+    </div>
   );
 }

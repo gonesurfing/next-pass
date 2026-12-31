@@ -110,13 +110,43 @@ export function parseMissionTles(text: string, mission: string): TleSatellite[] 
   return out;
 }
 
-async function fetchText(url: string): Promise<string> {
-  const res = await fetch(url, { headers: { Accept: "text/plain" } });
-  if (!res.ok) throw new Error(`${url} -> HTTP ${res.status}`);
-  const text = await res.text();
-  if (!text.includes("\n1 ")) throw new Error(`${url} did not return TLE data`);
-  return text;
+async function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
+
+// Celes-Trak sometimes answers 403/429 (rate-limit / IP throttling) to
+// bursts of requests. Retry those once with backoff instead of giving up
+// immediately; other errors are not retried. Each attempt is time-boxed
+// (10 s) so a stalled connection can't hang the page indefinitely.
+async function fetchText(url: string, attempts = 2, timeoutMs = 10_000): Promise<string> {
+  let lastErr = "";
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(url, { headers: { Accept: "text/plain" }, signal: controller.signal });
+      if (res.ok) {
+        const text = await res.text();
+        if (text.includes("\n1 ")) return text;
+        lastErr = `${url} did not return TLE data`;
+      } else {
+        lastErr = `${url} -> HTTP ${res.status}`;
+        if (res.status !== 403 && res.status !== 429 && res.status < 500) break;
+      }
+    } catch (err) {
+      lastErr = err instanceof Error ? `${url} -> ${err.message}` : `${url} failed`;
+    } finally {
+      clearTimeout(timer);
+    }
+    if (attempt < attempts - 1) await sleep(1200);
+  }
+  throw new Error(lastErr || `${url} failed`);
+}
+
+// Fallback source when Celes-Trak blocks the browser: a GitHub mirror
+// of the full catalog, refreshed every 12 hours (raw.githubusercontent
+// serves CORS, so this works browser-side).
+const MIRROR_URL = "https://raw.githubusercontent.com/jtmiclat/celestrak-historical/main/raw-data/tle-data.txt";
 
 const CACHE_KEY = "next-pass:tle-cache-v2"; // v2: now caches all missions
 const CACHE_MAX_AGE_MS = 60 * 60 * 1000; // refresh hourly
@@ -127,13 +157,11 @@ interface CachedTle {
   source: string;
 }
 
-function readCache(): CachedTle | null {
+function readCacheRaw(): CachedTle | null {
   try {
     const raw = localStorage.getItem(CACHE_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as CachedTle;
-    if (Date.now() - parsed.fetchedAt > CACHE_MAX_AGE_MS) return null;
-    return parsed;
+    return JSON.parse(raw) as CachedTle;
   } catch {
     return null;
   }
@@ -154,66 +182,162 @@ function parseCached(text: string): TleSatellite[] {
   return out;
 }
 
-/** Fetch one mission: group file first, then per-satellite fallbacks. */
-async function fetchMission(config: MissionConfig): Promise<{ satellites: TleSatellite[]; source: string }> {
-  const groupUrl = `https://celestrak.org/NORAD/elements/gp.php?NAME=${config.groupName}&FORMAT=TLE`;
-  const failures: string[] = [];
-  try {
-    const text = await fetchText(groupUrl);
-    const satellites = parseMissionTles(text, config.mission);
-    if (satellites.length > 0) return { satellites, source: groupUrl };
-    failures.push(`${groupUrl} returned no ${config.mission} records`);
-  } catch (err) {
-    failures.push(err instanceof Error ? err.message : String(err));
-  }
-
-  // Per-satellite fallback: each bird is fetched and validated independently,
-  // so a missing/stale element set for one bird doesn't lose the others.
+/** Per-satellite Celes-Trak fallback for one mission (last resort). */
+async function fetchMissionFallback(config: MissionConfig, failures: string[]): Promise<TleSatellite[]> {
   const satellites: TleSatellite[] = [];
   for (const [id, expectedName] of config.fallbackIds) {
     const url = `https://celestrak.org/NORAD/elements/gp.php?CATNR=${id}&FORMAT=TLE`;
     try {
       const text = await fetchText(url);
-      const match = parseMissionTles(text, config.mission).find((s) => s.name === expectedName);
+      const match = parseMissionTles(text, config.mission).find((s) => s.name.toUpperCase() === expectedName.toUpperCase());
       if (match) satellites.push(match);
       else failures.push(`${url} did not return ${expectedName}`);
     } catch (err) {
       failures.push(err instanceof Error ? err.message : String(err));
     }
+    // Space the fallback requests out so a burst doesn't trip throttling.
+    await sleep(400);
   }
-  if (satellites.length > 0) {
-    return { satellites, source: `Celes-Trak (per-satellite, ${config.mission})` };
-  }
-  throw new Error(`No ${config.mission} TLEs could be fetched from Celes-Trak (${failures.join("; ")})`);
+  return satellites;
 }
 
 /**
- * Fetch Sentinel-1/2/3 TLEs from Celes-Trak (browser-side, no backend).
- * Each mission tries its group file first, then per-satellite files.
+ * Background freshness refresh: when the mirror served the birds, try
+ * Celes-Trak group files in the background and cache them, so the next
+ * load gets fresh elements. Fire-and-forget; failures are ignored.
+ */
+async function refreshFromCelestrakInBackground(): Promise<void> {
+  try {
+    const satellites: TleSatellite[] = [];
+    const sources: string[] = [];
+    for (const m of MISSIONS) {
+      const groupUrl = `https://celestrak.org/NORAD/elements/gp.php?NAME=${m.groupName}&FORMAT=TLE`;
+      try {
+        const found = parseMissionTles(await fetchText(groupUrl, 1), m.mission);
+        if (found.length > 0) {
+          satellites.push(...found);
+          sources.push(groupUrl);
+        }
+      } catch {
+        // Mirror data is already in use; nothing to do.
+      }
+    }
+    if (satellites.length > 0) {
+      writeCache({
+        fetchedAt: Date.now(),
+        text: satellites.map((s) => `${s.name}\n${s.line1}\n${s.line2}`).join("\n"),
+        source: [...new Set(sources)].join(" + "),
+      });
+    }
+  } catch {
+    // Ignore: the mirror result is already displayed.
+  }
+}
+
+let inflight: Promise<TleFetchResult> | null = null;
+
+/**
+ * Fetch Sentinel-1/2/3 TLEs (browser-side, no backend). Mirror-first:
+ * the GitHub mirror loads in well under a second even when Celes-Trak
+ * stalls or 403s, and a background refresh keeps the cache fresh.
  * Returns cached data (under an hour old) unless `forceRefresh` is set.
+ * Concurrent calls share one in-flight fetch (StrictMode double-effects).
  */
 export async function fetchSentinelTles(forceRefresh = false): Promise<TleFetchResult> {
-  if (!forceRefresh) {
-    const cached = readCache();
-    if (cached) {
-      const satellites = parseCached(cached.text);
-      if (satellites.length > 0) {
-        return { satellites, source: cached.source, fetchedAt: cached.fetchedAt };
-      }
+  if (!forceRefresh && inflight) return inflight;
+  const promise = fetchSentinelTlesImpl(forceRefresh);
+  inflight = promise;
+  try {
+    return await promise;
+  } finally {
+    if (inflight === promise) inflight = null;
+  }
+}
+
+async function fetchSentinelTlesImpl(forceRefresh = false): Promise<TleFetchResult> {
+  const cached = readCacheRaw();
+  if (!forceRefresh && cached && Date.now() - cached.fetchedAt <= CACHE_MAX_AGE_MS) {
+    const satellites = parseCached(cached.text);
+    if (satellites.length > 0) {
+      return { satellites, source: cached.source, fetchedAt: cached.fetchedAt };
     }
   }
 
-  // Missions are independent: one failing shouldn't lose the others.
-  const results = await Promise.allSettled(MISSIONS.map((m) => fetchMission(m)));
-  const satellites: TleSatellite[] = [];
-  const sources: string[] = [];
   const failures: string[] = [];
-  for (const r of results) {
-    if (r.status === "fulfilled") {
-      satellites.push(...r.value.satellites);
-      sources.push(r.value.source);
-    } else {
-      failures.push(r.reason instanceof Error ? r.reason.message : String(r.reason));
+  // Probe Celes-Trak with a short timeout: if it answers quickly, use it
+  // (fresh elements, all birds). If it stalls or 403s, fall back to the
+  // mirror instead of waiting on every group file.
+  const probe = MISSIONS[0];
+  const probeUrl = `https://celestrak.org/NORAD/elements/gp.php?NAME=${probe.groupName}&FORMAT=TLE`;
+  let probeSatellites: TleSatellite[] = [];
+  try {
+    probeSatellites = parseMissionTles(await fetchText(probeUrl, 1, 3_000), probe.mission);
+  } catch (err) {
+    failures.push(err instanceof Error ? err.message : String(err));
+  }
+  if (probeSatellites.length === 0) {
+    try {
+      const text = await fetchText(MIRROR_URL);
+      const satellites = MISSIONS.flatMap((m) => parseMissionTles(text, m.mission));
+      if (satellites.length > 0) {
+        const fetchedAt = Date.now();
+        const source = "GitHub mirror (celestrak-historical)";
+        writeCache({
+          fetchedAt,
+          text: satellites.map((s) => `${s.name}\n${s.line1}\n${s.line2}`).join("\n"),
+          source,
+        });
+        void refreshFromCelestrakInBackground();
+        return { satellites, source, fetchedAt };
+      }
+      failures.push("GitHub mirror returned no Sentinel records");
+    } catch (err) {
+      failures.push(err instanceof Error ? err.message : String(err));
+    }
+  }
+  const satellites: TleSatellite[] = [...probeSatellites];
+  const sources: string[] = probeSatellites.length > 0 ? [probeUrl] : [];
+
+  // Remaining missions: Celes-Trak group files, sequentially (a burst
+  // of gp.php requests trips its 403 throttling).
+  const missing: MissionConfig[] = probeSatellites.length === 0 ? [probe] : [];
+  for (const m of MISSIONS.slice(1)) {
+    const groupUrl = `https://celestrak.org/NORAD/elements/gp.php?NAME=${m.groupName}&FORMAT=TLE`;
+    try {
+      const found = parseMissionTles(await fetchText(groupUrl), m.mission);
+      if (found.length > 0) {
+        satellites.push(...found);
+        sources.push(groupUrl);
+      } else {
+        failures.push(`${groupUrl} returned no ${m.mission} records`);
+        missing.push(m);
+      }
+    } catch (err) {
+      failures.push(err instanceof Error ? err.message : String(err));
+      missing.push(m);
+    }
+  }
+  // Still missing: try the mirror for those missions, then per-satellite
+  // Celes-Trak fallbacks, one mission at a time.
+  if (missing.length > 0) {
+    try {
+      const text = await fetchText(MIRROR_URL);
+      for (const m of missing) {
+        const found = parseMissionTles(text, m.mission);
+        if (found.length > 0) {
+          satellites.push(...found);
+          sources.push("GitHub mirror (celestrak-historical)");
+        }
+      }
+    } catch (err) {
+      failures.push(err instanceof Error ? err.message : String(err));
+    }
+  }
+  for (const m of missing.filter((m) => !satellites.some((s) => s.mission === m.mission))) {
+    const found = await fetchMissionFallback(m, failures);
+    if (found.length > 0) {
+      satellites.push(...found);
+      sources.push(`Celes-Trak (per-satellite, ${m.mission})`);
     }
   }
   if (satellites.length > 0) {
@@ -223,5 +347,17 @@ export async function fetchSentinelTles(forceRefresh = false): Promise<TleFetchR
     writeCache({ fetchedAt, text, source });
     return { satellites, source, fetchedAt };
   }
-  throw new Error(`No Sentinel TLEs could be fetched from Celes-Trak (${failures.join("; ")})`);
+  // Last resort: stale (expired) cache is still usable for pass prediction
+  // — TLEs stay valid for days — rather than showing "unavailable".
+  if (cached) {
+    const stale = parseCached(cached.text);
+    if (stale.length > 0) {
+      return {
+        satellites: stale,
+        source: `${cached.source} (stale cache — Celes-Trak unreachable)`,
+        fetchedAt: cached.fetchedAt,
+      };
+    }
+  }
+  throw new Error(`No Sentinel TLEs could be fetched (${failures.join("; ")})`);
 }
