@@ -12,8 +12,12 @@ import {
 } from "../lib/cloud-cover";
 import type { TleSatellite } from "../lib/tle";
 
-// Esri World Imagery raster tiles. MapLibre substitutes {x}/{y} into the
-// template, so the {y}/{x} order below matches Esri's /tile/{z}/{y}/{x}.
+// EOxCloudless (EOX IT Services GmbH) Sentinel-2 cloud-free mosaic, 2025.
+// CC BY-NC-SA 4.0 — non-commercial use only. MapLibre substitutes {x}/{y}
+// into the template, so the {y}/{x} order below matches EOX's WMTS
+// /default/g/{z}/{y}/{x}.jpg. Verified live: real tiles to z18, z19 → 404.
+const IMAGERY_ATTRIBUTION =
+  "EOxCloudless by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2025)";
 const STYLE = {
   version: 8 as const,
   projection: { type: "globe" as const },
@@ -21,12 +25,12 @@ const STYLE = {
     imagery: {
       type: "raster" as const,
       tiles: [
-        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+        "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2025_3857/default/g/{z}/{y}/{x}.jpg",
       ],
       tileSize: 256,
       minzoom: 0,
-      maxzoom: 19,
-      attribution: "Imagery © Esri, Maxar, Earthstar Geographics",
+      maxzoom: 18,
+      attribution: IMAGERY_ATTRIBUTION,
     },
   },
   layers: [
@@ -279,7 +283,7 @@ export function PassMap({ satellites }: { satellites: TleSatellite[] }) {
       zoom: 1.6,
       attributionControl: {
         compact: false,
-        customAttribution: "Imagery © Esri, Maxar, Earthstar Geographics",
+        customAttribution: IMAGERY_ATTRIBUTION,
       },
     });
     mapRef.current = map;
