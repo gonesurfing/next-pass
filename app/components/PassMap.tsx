@@ -208,9 +208,13 @@ export function PassMap({ satellites }: { satellites: TleSatellite[] }) {
     return sat ? imagingPathForPass(sat.satrec, highlightedPass, selected.lat, selected.lng) : null;
   }, [selected, highlightedPass, satellites]);
 
-  const closestPoint = imagingPath?.center.reduce(
+  // Closest-approach point on the nadir ground track (the dashed line).
+  // Use `track`, not `center`: for Sentinel-1 `center` mirrors the IW
+  // band centre, shifted ~469 km right of the track, so picking from
+  // it would put the marker off the dashed line.
+  const closestPoint = imagingPath?.track.reduce(
     (best, p) => (Math.abs(p.timeMs - (highlightedPass?.timeMs ?? 0)) < Math.abs(best.timeMs - (highlightedPass?.timeMs ?? 0)) ? p : best),
-    imagingPath?.center[0] ?? { lat: 0, lng: 0, timeMs: 0 },
+    imagingPath?.track[0] ?? { lat: 0, lng: 0, timeMs: 0 },
   );
 
   // Latest values for the imperative map sync (called from the load handler
