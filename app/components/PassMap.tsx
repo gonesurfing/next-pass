@@ -85,13 +85,22 @@ function PassRow({
       <span className="min-w-0 flex-1">
         <span className="block truncate text-sm font-semibold text-slate-100">{pass.satelliteName}</span>
         <span className="block font-mono text-xs text-sky-300/90">{formatUtc(pass.timeMs)}</span>
+        {pass.modes && (
+          <span className="flex flex-wrap gap-1">
+            {pass.modes.map((m) => (
+              <span key={m} className="rounded-md px-1.5 py-0.5 font-mono text-[11px] font-semibold ring-1 bg-sky-500/10 text-sky-300 ring-sky-400/30">
+                {m}
+              </span>
+            ))}
+          </span>
+        )}
         {cloudPercent != null && (
           <span className={`block font-mono text-xs ${cloudCoverTextClass(cloudPercent)}`} title={`Sky cover: ${cloudCoverLabel(cloudPercent)}`}>
             {cloudPercent}% cloud · {cloudCoverLabel(cloudPercent)}
           </span>
         )}
       </span>
-      <span className="shrink-0 font-mono text-xs text-slate-400">{pass.swathHalfWidthKm * 2} km</span>
+      <span className="shrink-0 font-mono text-xs text-slate-400">{pass.modes ? pass.modes.join(" / ") : `${pass.swathHalfWidthKm * 2} km`}</span>
       <span
         className={`shrink-0 rounded-md px-2 py-0.5 text-xs font-semibold ring-1 ${
           pass.isDay
@@ -224,17 +233,28 @@ export function PassMap({ satellites }: { satellites: TleSatellite[] }) {
 
     const path = imagingPathRef.current;
     const closest = closestPointRef.current;
-    if (path && path.left.length >= 2 && path.right.length >= 2) {
-      // Left/right are [lat, lng] tuples, unwrapped across the antimeridian
-      // (same convention as the old Leaflet polygon) — keep them unwrapped
-      // so the swath stays continuous.
+    // Left/right are [lat, lng] tuples, unwrapped across the antimeridian
+    // — keep them unwrapped so the swath stays continuous.
+    const bandFC = (left: Array<[number, number]>, right: Array<[number, number]>): FeatureCollection => {
+      if (left.length < 2 || right.length < 2) return emptyFC();
       const ring: Array<[number, number]> = [
-        ...path.left.map(([lat, lng]) => [lng, lat] as [number, number]),
-        ...path.right.slice().reverse().map(([lat, lng]) => [lng, lat] as [number, number]),
+        ...left.map(([lat, lng]) => [lng, lat] as [number, number]),
+        ...right.slice().reverse().map(([lat, lng]) => [lng, lat] as [number, number]),
       ];
-      setSourceData(map, "swath", polygonFC(ring));
+      return polygonFC(ring);
+    };
+    if (path?.bands) {
+      // Sentinel-1: one polygon per SAR mode band (IW / EW / SM).
+      setSourceData(map, "swath", emptyFC());
+      for (const band of path.bands) {
+        setSourceData(map, `swath-${band.mode.toLowerCase()}`, bandFC(band.left, band.right));
+      }
+    } else if (path && path.left.length >= 2 && path.right.length >= 2) {
+      setSourceData(map, "swath", bandFC(path.left, path.right));
+      for (const mode of ["iw", "ew", "sm"]) setSourceData(map, `swath-${mode}`, emptyFC());
     } else {
       setSourceData(map, "swath", emptyFC());
+      for (const mode of ["iw", "ew", "sm"]) setSourceData(map, `swath-${mode}`, emptyFC());
     }
     setSourceData(
       map,
@@ -276,6 +296,10 @@ export function PassMap({ satellites }: { satellites: TleSatellite[] }) {
 
     map.on("load", () => {
       map.addSource("swath", { type: "geojson", data: emptyFC() });
+      // Sentinel-1 mode bands: IW (sky), EW (emerald), SM (amber).
+      map.addSource("swath-iw", { type: "geojson", data: emptyFC() });
+      map.addSource("swath-ew", { type: "geojson", data: emptyFC() });
+      map.addSource("swath-sm", { type: "geojson", data: emptyFC() });
       map.addSource("track", { type: "geojson", data: emptyFC() });
       map.addSource("selected-point", { type: "geojson", data: emptyFC() });
       map.addSource("closest-point", { type: "geojson", data: emptyFC() });
@@ -292,6 +316,20 @@ export function PassMap({ satellites }: { satellites: TleSatellite[] }) {
         source: "swath",
         paint: { "line-color": "#7dd3fc", "line-width": 1 },
       });
+      for (const [mode, color] of [["iw", "#38bdf8"], ["ew", "#34d399"], ["sm", "#fbbf24"]] as const) {
+        map.addLayer({
+          id: `swath-${mode}-fill`,
+          type: "fill",
+          source: `swath-${mode}`,
+          paint: { "fill-color": color, "fill-opacity": 0.18 },
+        });
+        map.addLayer({
+          id: `swath-${mode}-outline`,
+          type: "line",
+          source: `swath-${mode}`,
+          paint: { "line-color": color, "line-width": 1 },
+        });
+      }
       map.addLayer({
         id: "track",
         type: "line",
@@ -505,20 +543,44 @@ export function PassMap({ satellites }: { satellites: TleSatellite[] }) {
 
                 {imagingPath && highlightedPass && (
                   <p className="mt-3 rounded-xl border border-sky-400/20 bg-sky-500/10 px-3 py-2.5 text-xs leading-relaxed text-slate-300">
-                    Highlighted: <strong className="text-slate-100">{highlightedPass.satelliteName}</strong> — point in swath{" "}
-                    <span className="font-mono text-sky-300">{formatUtc(imagingPath.entryMs)}</span> to{" "}
-                    <span className="font-mono text-sky-300">{formatUtc(imagingPath.exitMs)}</span> UTC
-                    (dashed line = ground track and shaded area = swath
-                    footprint, both extended ~3x along-track).
+                    Highlighted: <strong className="text-slate-100">{highlightedPass.satelliteName}</strong>
+                    {imagingPath.bands ? (
+                      <>
+                        <span> — SAR mode bands offset to the right of the ground track:</span>
+                        {imagingPath.bands.map((b) => (
+                          <span key={b.mode} className="block">
+                            {b.mode} ({b.widthKm} km, offset {b.offsetKm} km):{" "}
+                            {b.coversPoint ? (
+                              <>
+                                <span className="font-mono text-sky-300">{formatUtc(b.entryMs)}</span> to{" "}
+                                <span className="font-mono text-sky-300">{formatUtc(b.exitMs)}</span> UTC
+                              </>
+                            ) : (
+                              <span className="text-slate-400">does not cover this point</span>
+                            )}
+                          </span>
+                        ))}
+                        <span> (dashed line = nadir ground track; shaded areas = IW / EW / SM footprints, extended ~3x along-track).</span>
+                      </>
+                    ) : (
+                      <>
+                        <span> — point in swath{" "}
+                          <span className="font-mono text-sky-300">{formatUtc(imagingPath.entryMs)}</span> to{" "}
+                          <span className="font-mono text-sky-300">{formatUtc(imagingPath.exitMs)}</span> UTC
+                          (dashed line = ground track and shaded area = swath footprint, both extended ~3x along-track).</span>
+                      </>
+                    )}
                   </p>
                 )}
 
                 <p className="mt-3 text-xs leading-relaxed text-slate-500">
                   A pass means the swath contains the clicked point (Sentinel-2: 290 km,
-                  Sentinel-1 IW: 250 km, Sentinel-3: 1400 km, Landsat 8/9: 185 km);
+                  Sentinel-3: 1400 km, Landsat 8/9: 185 km);
                   the time shown is the closest ground-track approach, in UTC.
-                  Sentinel-1 passes are approximate — its SAR swath is offset from
-                  the ground track and acquisitions are scheduled. Landsat 8/9 are
+                  Sentinel-1 is modelled as three right-offset SAR bands (IW 250 km,
+                  EW 410 km, SM 80 km) calibrated from published acquisition plans;
+                  the mode and schedule of any given pass are unknown, so Sentinel-1
+                  passes are candidates, not guaranteed acquisitions. Landsat 8/9 are
                   optical, so they acquire only on daylight passes.
                 </p>
               </>

@@ -33,7 +33,7 @@ forecast of how cloudy the sky will be at that time.
 
 | Mission | Satellites (NORAD IDs) | Swath width | Half-width used |
 | --- | --- | --- | --- |
-| Sentinel-1 | A (39634), B (41456), C (62261), D (66315) | 250 km (IW) | 125 km |
+| Sentinel-1 | A (39634), B (41456), C (62261), D (66315) | IW 250 km, EW 410 km, SM 80 km | offset bands (see below) |
 | Sentinel-2 | A (40697), B (42063), C (60989) | 290 km | 145 km |
 | Sentinel-3 | A (41335), B (43437) | 1400 km | 700 km |
 | Landsat | 8 (39084), 9 (49260) | 185 km (OLI) | 92.5 km |
@@ -75,9 +75,11 @@ directly from the browser. No API keys are required.
 ## Limitations
 
 - **Sentinel-1 passes are approximate.** Its SAR swath is offset to
-  one side of the ground track (look angle ~31–46°) and acquisitions
-  are scheduled, not continuous. The model uses a nadir-centred
-  250 km swath, so treat Sentinel-1 results as candidate passes, not
+  the right of the ground track, and acquisitions are scheduled, not
+  continuous. The model draws three mode bands (IW / EW / SM) offset
+  perpendicular to the track, calibrated from published ESA
+  acquisition-plan footprints; the mode and schedule of any given pass
+  are unknown, so treat Sentinel-1 results as candidate passes, not
   guaranteed acquisitions.
 - **Pass ≠ acquisition.** A pass means the swath contains the point.
   Actual imaging depends on scheduling, tasking, and (for optical

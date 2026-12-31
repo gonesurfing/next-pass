@@ -6,10 +6,13 @@ import type { TleSatellite } from "./tle";
  * nadir ground track comes within this distance of it.
  *
  * - Sentinel-2: 290 km swath -> 145 km. The real swath is nadir-centred.
- * - Sentinel-1: 250 km IW swath -> 125 km. Approximation only: the SAR
- *   swath is offset to one side of the ground track (look angle ~31-46 deg)
- *   and acquisitions are scheduled, not continuous — treat these as
- *   approximate / candidate passes, not guaranteed acquisitions.
+ * - Sentinel-1: the SAR swath is offset to the right of the ground track
+ *   (right-looking, incidence ~29-47 deg), not nadir-centred. It is
+ *   modelled as three mode bands (IW / EW / SM) offset perpendicular to
+ *   the track — see SENTINEL1_MODES. Acquisitions are scheduled, not
+ *   continuous, so these are candidate passes, not guaranteed acquisitions.
+ *   The half-width below (125 km) is only the IW half-width, kept for
+ *   display; detection and drawing use the mode bands.
  * - Sentinel-3: 1400 km swath (OLCI / SLSTR single view) -> 700 km.
  * - Landsat 8 / 9: 185 km swath (OLI, nadir-centred) -> 92.5 km. Optical
  *   only, so acquisitions happen on daylight passes.
@@ -22,6 +25,31 @@ export const SWATH_HALF_WIDTHS_KM: Record<string, number> = {
   "Landsat": 92.5,
 };
 
+/**
+ * Sentinel-1 SAR modes as bands offset to the right of the nadir ground
+ * track. Offsets are calibrated from published ESA acquisition-plan KML
+ * footprints (footprint-centroid perpendicular distance from the SGP4
+ * ground track, Sentinel-1D sample): IW median 469 km (p10-p90
+ * 421-484), EW median 380 km (249-457), SM median 379 km (259-584).
+ * SM pointing varies widely (incidence 18.3-46.8 deg), so its offset
+ * is a representative median, not a fixed geometry. The mode and
+ * sub-swath of any given pass are not knowable from a TLE, so a pass
+ * is reported if the point falls in *any* of these bands.
+ */
+export const SENTINEL1_MODES: Array<{
+  mode: string;
+  /** Perpendicular offset of the swath centre from the ground track, km (right side). */
+  offsetKm: number;
+  /** Half-width of the mode's swath, km. */
+  halfWidthKm: number;
+  /** Full swath width, km. */
+  widthKm: number;
+}> = [
+  { mode: "IW", offsetKm: 469, halfWidthKm: 125, widthKm: 250 },
+  { mode: "EW", offsetKm: 380, halfWidthKm: 205, widthKm: 410 },
+  { mode: "SM", offsetKm: 379, halfWidthKm: 40, widthKm: 80 },
+];
+
 export interface Pass {
   satelliteName: string;
   satnum: string;
@@ -33,6 +61,10 @@ export interface Pass {
   distanceKm: number;
   /** Half-width of this mission's swath, km. */
   swathHalfWidthKm: number;
+  /** Sentinel-1 only: modes whose band contains the point at closest approach. */
+  modes?: string[];
+  /** Sentinel-1 only: signed perpendicular offset of the point from the ground track, km (right side +). */
+  perpOffsetKm?: number;
   isDay: boolean;
 }
 
@@ -194,9 +226,48 @@ function isDaylight(lat: number, lng: number, dateMs: number): boolean {
 }
 
 /**
+ * Signed perpendicular offset (km) of a point from the SGP4 ground
+ * track at `dateMs`: positive when the point is to the right of the
+ * track direction (Sentinel-1's look side). Uses subpoints ±60 s
+ * for the track bearing.
+ */
+function trackPerpOffsetKm(
+  satrec: satellite.SatRec,
+  dateMs: number,
+  lat: number,
+  lng: number,
+): { perpKm: number; distanceKm: number } {
+  const p0 = sgp4Subpoint(satrec, dateMs);
+  const pPrev = sgp4Subpoint(satrec, dateMs - 60_000);
+  const pNext = sgp4Subpoint(satrec, dateMs + 60_000);
+  const trackBearing = bearingRad(pPrev.lat, pPrev.lng, pNext.lat, pNext.lng);
+  const toBearing = bearingRad(p0.lat, p0.lng, lat, lng);
+  let delta = toBearing - trackBearing;
+  while (delta > Math.PI) delta -= TWO_PI;
+  while (delta < -Math.PI) delta += TWO_PI;
+  const distanceKm = haversineKm(lat, lng, p0.lat, p0.lng);
+  return { perpKm: distanceKm * Math.sin(delta), distanceKm };
+}
+
+/** Sentinel-1 modes whose band contains the point at `dateMs`. */
+function sentinel1ModesAt(
+  satrec: satellite.SatRec,
+  dateMs: number,
+  lat: number,
+  lng: number,
+): { modes: string[]; perpKm: number } {
+  const { perpKm } = trackPerpOffsetKm(satrec, dateMs, lat, lng);
+  const modes = SENTINEL1_MODES.filter(
+    (m) => perpKm >= m.offsetKm - m.halfWidthKm && perpKm <= m.offsetKm + m.halfWidthKm,
+  ).map((m) => m.mode);
+  return { modes, perpKm };
+}
+
+/**
  * Find every swath pass for a point: the most recent pass before `nowMs`
  * and all passes in the next 48 hours. A pass is a closest approach of
- * the ground track within the mission's swath half-width.
+ * the ground track within the mission's swath half-width (Sentinel-1:
+ * within any of its three offset mode bands).
  */
 export function findPasses(
   satellites: TleSatellite[],
@@ -221,11 +292,28 @@ export function findPasses(
     // prefilter must exceed the half-width by the ground-track travel in
     // half a sample interval (~30 s x 7 km/s ~ 210 km), or a shallow
     // Sentinel-3 (700 km) pass would be screened out before refinement.
-    const prefilterKm = halfWidth + 250;
+    // Sentinel-1's bands sit up to ~595 km from the track, so its
+    // prefilter must reach the outer band edge plus the same margin.
+    const prefilterKm = sat.mission === "Sentinel-1" ? 850 : halfWidth + 250;
     for (let i = 1; i < samples.length - 1; i++) {
       if (samples[i] < samples[i - 1] && samples[i] <= samples[i + 1] && samples[i] < prefilterKm) {
         const refined = refineClosestApproach(sat.satrec, startMs + i * stepMs, lat, lng);
-        if (refined.distanceKm <= halfWidth) {
+        if (sat.mission === "Sentinel-1") {
+          const { modes, perpKm } = sentinel1ModesAt(sat.satrec, refined.timeMs, lat, lng);
+          if (modes.length > 0) {
+            passes.push({
+              satelliteName: sat.name,
+              satnum: sat.satnum,
+              mission: sat.mission,
+              timeMs: refined.timeMs,
+              distanceKm: refined.distanceKm,
+              swathHalfWidthKm: halfWidth,
+              modes,
+              perpOffsetKm: perpKm,
+              isDay: isDaylight(lat, lng, refined.timeMs),
+            });
+          }
+        } else if (refined.distanceKm <= halfWidth) {
           passes.push({
             satelliteName: sat.name,
             satnum: sat.satnum,
@@ -263,6 +351,97 @@ export interface ImagingPath {
   right: LatLngTuple[];
   entryMs: number;
   exitMs: number;
+  /** Sentinel-1 only: one band per SAR mode (IW / EW / SM), each
+   *  offset to the right of the ground track. `center`/`left`/`right`
+   *  above then mirror the IW band. */
+  bands?: ModeBand[];
+}
+
+/** One Sentinel-1 mode band: swath centre shifted `offsetKm` to the
+ *  right of the ground track, edges at ±`halfWidthKm` from it. */
+export interface ModeBand {
+  mode: string;
+  offsetKm: number;
+  halfWidthKm: number;
+  widthKm: number;
+  /** Shifted swath-centre segment while the target is in this band. */
+  center: Array<{ lat: number; lng: number; timeMs: number }>;
+  left: LatLngTuple[];
+  right: LatLngTuple[];
+  entryMs: number;
+  exitMs: number;
+  /** Whether the target is inside this band at the pass time. */
+  coversPoint: boolean;
+}
+
+/** Shifted swath-centre points for a band offset, from the 2 s sampling,
+ *  with each point's distance to the target. */
+function shiftedSamples(
+  sampled: Array<{ timeMs: number; lat: number; lng: number; distanceKm: number }>,
+  offsetKm: number,
+  lat: number,
+  lng: number,
+): Array<{ timeMs: number; lat: number; lng: number; distanceKm: number }> {
+  return sampled.map((s, i) => {
+    const prev = sampled[Math.max(0, i - 1)];
+    const next = sampled[Math.min(sampled.length - 1, i + 1)];
+    const b = prev === next ? 0 : bearingRad(prev.lat, prev.lng, next.lat, next.lng);
+    const c = destinationPoint(s.lat, s.lng, b + Math.PI / 2, offsetKm);
+    return { timeMs: s.timeMs, lat: c.lat, lng: c.lng, distanceKm: haversineKm(lat, lng, c.lat, c.lng) };
+  });
+}
+
+/** Build one Sentinel-1 mode band from the 2 s sampling. */
+function buildModeBand(
+  satrec: satellite.SatRec,
+  modeDef: (typeof SENTINEL1_MODES)[number],
+  pass: Pass,
+  lat: number,
+  lng: number,
+  sampled: Array<{ timeMs: number; lat: number; lng: number; distanceKm: number }>,
+  centreIdx: number,
+  trackRaw: Array<{ lat: number; lng: number; timeMs: number }>,
+  trackBearings: number[],
+): ModeBand {
+  const shifted = shiftedSamples(sampled, modeDef.offsetKm, lat, lng);
+  let lo = centreIdx;
+  let hi = centreIdx;
+  while (lo > 0 && shifted[lo - 1].distanceKm <= modeDef.halfWidthKm) lo--;
+  while (hi < shifted.length - 1 && shifted[hi + 1].distanceKm <= modeDef.halfWidthKm) hi++;
+  let centerSeg = shifted.slice(lo, hi + 1);
+  if (centerSeg.length === 1 && shifted[centreIdx].distanceKm > modeDef.halfWidthKm) {
+    // Grazing / off-band: fall back to the shifted point at the pass time.
+    const p0 = sgp4Subpoint(satrec, pass.timeMs);
+    const b = bearingRad(
+      sgp4Subpoint(satrec, pass.timeMs - 60_000).lat,
+      sgp4Subpoint(satrec, pass.timeMs - 60_000).lng,
+      sgp4Subpoint(satrec, pass.timeMs + 60_000).lat,
+      sgp4Subpoint(satrec, pass.timeMs + 60_000).lng,
+    );
+    const c = destinationPoint(p0.lat, p0.lng, b + Math.PI / 2, modeDef.offsetKm);
+    centerSeg = [{ timeMs: pass.timeMs, lat: c.lat, lng: c.lng, distanceKm: haversineKm(lat, lng, c.lat, c.lng) }];
+  }
+  const shiftedTrack = trackRaw.map((p, i) =>
+    destinationPoint(p.lat, p.lng, trackBearings[i] + Math.PI / 2, modeDef.offsetKm),
+  );
+  const left = shiftedTrack.map((c, i) =>
+    destinationPoint(c.lat, c.lng, trackBearings[i] - Math.PI / 2, modeDef.halfWidthKm),
+  );
+  const right = shiftedTrack.map((c, i) =>
+    destinationPoint(c.lat, c.lng, trackBearings[i] + Math.PI / 2, modeDef.halfWidthKm),
+  );
+  return {
+    mode: modeDef.mode,
+    offsetKm: modeDef.offsetKm,
+    halfWidthKm: modeDef.halfWidthKm,
+    widthKm: modeDef.widthKm,
+    center: unwrapTimedPoints(centerSeg),
+    left: unwrapLngs(left),
+    right: unwrapLngs(right),
+    entryMs: centerSeg[0].timeMs,
+    exitMs: centerSeg[centerSeg.length - 1].timeMs,
+    coversPoint: shifted[centreIdx].distanceKm <= modeDef.halfWidthKm || (pass.modes?.includes(modeDef.mode) ?? false),
+  };
 }
 
 /** SGP4 sub-satellite point at a time. */
@@ -383,18 +562,61 @@ export function imagingPathForPass(
   // a near-full orbit. `center`/`entryMs`/`exitMs` still describe
   // only the target-in-swath segment; only the drawn track and
   // swath edges are longer.
+  // Sentinel-1: size the extension from the widest mode band's
+  // in-band half-duration (the nadir segment may be empty / grazing).
+  const bandHalfDurationMs = pass.mission === "Sentinel-1"
+    ? Math.max(
+        ...SENTINEL1_MODES.map((m) => {
+          const shifted = shiftedSamples(sampled, m.offsetKm, lat, lng);
+          const centre = shifted.reduce(
+            (best, s, i) => (Math.abs(s.timeMs - pass.timeMs) < Math.abs(shifted[best].timeMs - pass.timeMs) ? i : best),
+            0,
+          );
+          let lo = centre;
+          let hi = centre;
+          while (lo > 0 && shifted[lo - 1].distanceKm <= m.halfWidthKm) lo--;
+          while (hi < shifted.length - 1 && shifted[hi + 1].distanceKm <= m.halfWidthKm) hi++;
+          return Math.max(pass.timeMs - shifted[lo].timeMs, shifted[hi].timeMs - pass.timeMs);
+        }),
+      )
+    : 0;
   const swathHalfDurationMs = Math.max(
+    bandHalfDurationMs,
     pass.timeMs - center[0].timeMs,
     center[center.length - 1].timeMs - pass.timeMs,
   );
   const trackHalfWindowMs = Math.min(
     30 * 60_000,
-    1.5 * swathHalfDurationMs + (1.5 * pass.swathHalfWidthKm / 7.0) * 1000,
+    1.5 * swathHalfDurationMs + (1.5 * (pass.mission === "Sentinel-1" ? 205 : pass.swathHalfWidthKm) / 7.0) * 1000,
   );
   const trackRaw: Array<{ lat: number; lng: number; timeMs: number }> = [];
   for (let t = pass.timeMs - trackHalfWindowMs; t <= pass.timeMs + trackHalfWindowMs; t += stepMs) {
     const sub = sgp4Subpoint(satrec, t);
     trackRaw.push({ timeMs: t, lat: sub.lat, lng: sub.lng });
+  }
+  const trackBearings = trackRaw.map((p, i) => {
+    const prev = trackRaw[Math.max(0, i - 1)];
+    const next = trackRaw[Math.min(trackRaw.length - 1, i + 1)];
+    return prev === next ? 0 : bearingRad(prev.lat, prev.lng, next.lat, next.lng);
+  });
+
+  // Sentinel-1: draw all three SAR mode bands (IW / EW / SM), each
+  // shifted right of the ground track, instead of a nadir swath.
+  // `center`/`left`/`right`/`entryMs`/`exitMs` mirror the IW band
+  // so existing callers keep working.
+  if (pass.mission === "Sentinel-1") {
+    const bands = SENTINEL1_MODES.map((m) =>
+      buildModeBand(satrec, m, pass, lat, lng, sampled, centreIdx, trackRaw, trackBearings),
+    );
+    return {
+      center: bands[0].center,
+      track: unwrapTimedPoints(trackRaw),
+      left: bands[0].left,
+      right: bands[0].right,
+      entryMs: bands[0].entryMs,
+      exitMs: bands[0].exitMs,
+      bands,
+    };
   }
   const left: Array<{ lat: number; lng: number }> = [];
   const right: Array<{ lat: number; lng: number }> = [];
