@@ -287,8 +287,8 @@ export function PassMap({ satellites }: { satellites: TleSatellite[] }) {
       },
     });
     mapRef.current = map;
-    // top-left: the pass panel occupies the top-right, so the controls
-    // must not share that corner.
+    // top-left: the pass panel overlays the right edge (bottom sheet
+    // on mobile), so the controls must not share that corner.
     map.addControl(new NavigationControl({ showCompass: true }), "top-left");
     // Toggles globe <-> mercator; the style already starts on the globe.
     map.addControl(new GlobeControl(), "top-left");
@@ -424,7 +424,7 @@ export function PassMap({ satellites }: { satellites: TleSatellite[] }) {
           {/* Dim the map behind the sheet on phones; tap to dismiss. */}
           <div className="backdrop-in absolute inset-0 z-10 bg-black/55 sm:hidden" onClick={() => setSelected(null)} />
           <aside
-            className="panel sheet-in absolute z-20 inset-x-0 bottom-0 max-h-[60dvh] overflow-y-auto rounded-t-3xl sm:inset-x-auto sm:bottom-auto sm:right-4 sm:top-4 sm:w-[360px] sm:max-h-[calc(100%-2rem)] sm:rounded-2xl"
+            className="panel sheet-in absolute z-20 inset-x-0 bottom-0 max-h-[60dvh] overflow-y-auto rounded-t-3xl sm:left-auto sm:bottom-0 sm:right-0 sm:top-0 sm:max-h-none sm:w-[320px] sm:rounded-none sm:border-r-0 sm:shadow-none lg:w-[380px]"
             style={dragY ? { transform: `translateY(${dragY}px)` } : undefined}
           >
             {/* Grabber: drag down to dismiss (mobile only). */}
