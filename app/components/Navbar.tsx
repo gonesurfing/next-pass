@@ -143,7 +143,7 @@ export function Navbar({
           </button>
           {birdsOpen && satellites.length > 0 && (
             <div
-              className="panel absolute right-0 top-full z-50 mt-2 max-h-[70vh] w-72 overflow-y-auto p-3"
+              className="panel absolute right-0 top-full z-50 mt-2 max-h-[70vh] w-96 max-w-[calc(100vw-2rem)] overflow-y-auto p-3"
               role="group"
               aria-label="Select birds"
             >
@@ -175,7 +175,7 @@ export function Navbar({
                             checked={selectedSatnums === null || selectedSatnums.includes(sat.satnum)}
                             onChange={() => onToggleSatellite(sat.satnum)}
                           />
-                          <span className="truncate">{sat.name}</span>
+                          <span className="min-w-0 truncate text-sm">{sat.name}</span>
                           <span className="ml-auto shrink-0 font-mono text-[11px] text-slate-500">
                             epoch {formatUtc(sat.epochMs)}
                           </span>

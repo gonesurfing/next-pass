@@ -3,6 +3,13 @@ import { GlobeControl, Map, NavigationControl, GeoJSONSource, setWorkerUrl } fro
 import type { FeatureCollection } from "geojson";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { findPasses, formatUtc, imagingPathForPass, type Pass, type PassResult } from "../lib/passes";
+import {
+  cloudCoverAt,
+  cloudCoverLabel,
+  cloudCoverTextClass,
+  fetchCloudCover,
+  type CloudCoverage,
+} from "../lib/cloud-cover";
 import type { TleSatellite } from "../lib/tle";
 
 // Esri World Imagery raster tiles. MapLibre substitutes {x}/{y} into the
@@ -61,10 +68,13 @@ function PassRow({
   pass,
   highlighted,
   onSelect,
+  cloudPercent,
 }: {
   pass: Pass;
   highlighted?: boolean;
   onSelect?: (pass: Pass) => void;
+  /** Forecast sky (cloud) coverage at this pass, 0–100; undefined when unavailable. */
+  cloudPercent?: number | null;
 }) {
   const inner = (
     <>
@@ -73,8 +83,13 @@ function PassRow({
         aria-hidden="true"
       />
       <span className="min-w-0 flex-1">
-        <span className="block truncate font-semibold text-slate-100">{pass.satelliteName}</span>
+        <span className="block truncate text-sm font-semibold text-slate-100">{pass.satelliteName}</span>
         <span className="block font-mono text-xs text-sky-300/90">{formatUtc(pass.timeMs)}</span>
+        {cloudPercent != null && (
+          <span className={`block font-mono text-xs ${cloudCoverTextClass(cloudPercent)}`} title={`Sky cover: ${cloudCoverLabel(cloudPercent)}`}>
+            {cloudPercent}% cloud · {cloudCoverLabel(cloudPercent)}
+          </span>
+        )}
       </span>
       <span className="shrink-0 font-mono text-xs text-slate-400">{pass.swathHalfWidthKm * 2} km</span>
       <span
@@ -92,7 +107,7 @@ function PassRow({
     return (
       <button
         onClick={() => onSelect(pass)}
-        className={`flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition-colors focus-visible:outline-2 focus-visible:outline-sky-400 ${
+        className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left transition-colors focus-visible:outline-2 focus-visible:outline-sky-400 ${
           highlighted
             ? "bg-sky-500/15 ring-1 ring-sky-400/50"
             : "hover:bg-white/5 hover:ring-1 hover:ring-slate-700/60"
@@ -103,7 +118,7 @@ function PassRow({
       </button>
     );
   }
-  return <div className="flex items-center gap-3">{inner}</div>;
+  return <div className="flex items-center gap-2.5">{inner}</div>;
 }
 
 export function PassMap({ satellites }: { satellites: TleSatellite[] }) {
@@ -114,6 +129,8 @@ export function PassMap({ satellites }: { satellites: TleSatellite[] }) {
   const [result, setResult] = useState<PassResult | null>(null);
   const [computing, setComputing] = useState(false);
   const [highlightedPass, setHighlightedPass] = useState<Pass | null>(null);
+  const [cloudCoverage, setCloudCoverage] = useState<CloudCoverage | null>(null);
+  const [cloudState, setCloudState] = useState<"idle" | "loading" | "ready" | "error">("idle");
   const requestRef = useRef(0);
 
   // Compute passes whenever a new point is picked.
@@ -137,6 +154,31 @@ export function PassMap({ satellites }: { satellites: TleSatellite[] }) {
     }, 30);
     return () => clearTimeout(timer);
   }, [selected, satellites]);
+
+  // Sky (cloud) coverage for the clicked point — fetched independently of
+  // the pass search, so it shows while passes are still computing.
+  // NDFD (NOAA) for US sites, Open-Meteo worldwide fallback.
+  useEffect(() => {
+    if (!selected) {
+      setCloudCoverage(null);
+      setCloudState("idle");
+      return;
+    }
+    const controller = new AbortController();
+    setCloudCoverage(null);
+    setCloudState("loading");
+    fetchCloudCover(selected.lat, selected.lng, controller.signal)
+      .then((coverage) => {
+        if (!controller.signal.aborted) {
+          setCloudCoverage(coverage);
+          setCloudState("ready");
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setCloudState("error");
+      });
+    return () => controller.abort();
+  }, [selected]);
 
   // Highlight the first upcoming pass by default (falling back to the last
   // pass when there is no upcoming one); clicking a row re-highlights.
@@ -304,6 +346,10 @@ export function PassMap({ satellites }: { satellites: TleSatellite[] }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [imagingPath, selected, closestPoint]);
 
+  const highlightedCloud = cloudCoverage && highlightedPass ? cloudCoverAt(cloudCoverage, highlightedPass.timeMs) : null;
+  const nowCloud = cloudCoverage ? cloudCoverAt(cloudCoverage, Date.now()) : null;
+  const hourFmt = (ms: number) => `${formatUtc(ms).slice(11, 19)} UTC`;
+
   return (
     <div className="relative h-full w-full">
       <div ref={containerRef} className="h-full w-full" />
@@ -335,6 +381,42 @@ export function PassMap({ satellites }: { satellites: TleSatellite[] }) {
             </button>
           </div>
           <div className="px-4 py-3">
+            <h3 className="mb-1.5 text-xs font-semibold tracking-wider text-slate-400 uppercase">
+              Sky cover
+            </h3>
+            {cloudState === "loading" ? (
+              <div className="flex items-center gap-2.5 py-1 text-sm text-slate-300">
+                <span className="h-4 w-4 animate-spin rounded-full border-2 border-slate-700 border-t-sky-400" aria-hidden="true" />
+                Fetching forecast sky cover…
+              </div>
+            ) : cloudState === "error" ? (
+              <p className="py-1 text-sm text-slate-400">Sky-cover forecast unavailable for this point.</p>
+            ) : cloudCoverage ? (
+              <div className="space-y-1.5 text-sm">
+                <p className="text-xs leading-relaxed text-slate-400">
+                  Source: {cloudCoverage.source === "NDFD" ? "NDFD (NOAA api.weather.gov)" : "Open-Meteo (worldwide)"}
+                  {cloudCoverage.source === "NDFD" ? " — US gridpoint skyCover" : " — hourly cloud_cover"}.
+                </p>
+                {nowCloud && (
+                  <p>
+                    <span className="text-slate-400">Now:</span> <span className={`font-mono font-semibold ${cloudCoverTextClass(nowCloud.percent)}`}>{nowCloud.percent}%</span> — {cloudCoverLabel(nowCloud.percent)} ({hourFmt(nowCloud.startMs)}–{hourFmt(nowCloud.endMs)})
+                  </p>
+                )}
+                {highlightedPass && (
+                  <p>
+                    <span className="text-slate-400">Highlighted pass:</span>{" "}
+                    {highlightedCloud ? (
+                      <>
+                        <span className={`font-mono font-semibold ${cloudCoverTextClass(highlightedCloud.percent)}`}>{highlightedCloud.percent}%</span> — {cloudCoverLabel(highlightedCloud.percent)} ({hourFmt(highlightedCloud.startMs)}–{hourFmt(highlightedCloud.endMs)})
+                      </>
+                    ) : (
+                      <span className="text-slate-400">outside forecast range</span>
+                    )}
+                  </p>
+                )}
+              </div>
+            ) : null}
+
             {satellites.length === 0 ? (
               <p className="py-2 text-sm text-slate-400">
                 No birds selected — select at least one bird in the navbar.
@@ -354,6 +436,7 @@ export function PassMap({ satellites }: { satellites: TleSatellite[] }) {
                     pass={result.lastPass}
                     highlighted={highlightedPass?.satnum === result.lastPass.satnum && highlightedPass?.timeMs === result.lastPass.timeMs}
                     onSelect={setHighlightedPass}
+                    cloudPercent={cloudCoverage ? cloudCoverAt(cloudCoverage, result.lastPass.timeMs)?.percent : undefined}
                   />
                 ) : (
                   <p className="py-1 text-sm text-slate-400">No pass in the previous 24 hours.</p>
@@ -373,6 +456,7 @@ export function PassMap({ satellites }: { satellites: TleSatellite[] }) {
                         pass={pass}
                         highlighted={highlightedPass?.satnum === pass.satnum && highlightedPass?.timeMs === pass.timeMs}
                         onSelect={setHighlightedPass}
+                        cloudPercent={cloudCoverage ? cloudCoverAt(cloudCoverage, pass.timeMs)?.percent : undefined}
                       />
                     ))}
                   </div>
